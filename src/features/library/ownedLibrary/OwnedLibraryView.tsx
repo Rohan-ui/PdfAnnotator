@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import clsx from 'clsx';
 import type { BookReadingState } from '../../../lib/idb';
 import { createFile } from '../../drive/driveClient';
@@ -9,6 +9,7 @@ import { ANNOTATIONS_SUBFOLDER } from '../../annotations/sidecar';
 import { BookList } from '../BookList';
 import { PdfCoverThumbnail } from '../PdfCoverThumbnail';
 import { AddPdfButton } from './AddPdfButton';
+import { uploadPdfFiles } from './uploadPdf';
 
 interface OwnedLibraryViewProps {
   accessToken: string;
@@ -41,6 +42,10 @@ export function OwnedLibraryView({
   const [newFolderName, setNewFolderName] = useState('');
   const [isSavingFolder, setIsSavingFolder] = useState(false);
   const [isPicking, setIsPicking] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+  const [isDragActive, setIsDragActive] = useState(false);
+  const dragDepthRef = useRef(0);
+  const dropInputRef = useRef<HTMLInputElement>(null);
 
   const allFolders = useMemo(
     () =>
@@ -156,8 +161,105 @@ export function OwnedLibraryView({
     }
   };
 
+  const handleUploadFiles = async (selectedFiles: File[]) => {
+    if (selectedFiles.length === 0 || isUploading) {
+      return;
+    }
+    setIsUploading(true);
+    try {
+      await uploadPdfFiles({
+        accessToken,
+        targetFolderId: currentFolder?.id ?? null,
+        files: selectedFiles,
+        onUploaded,
+      });
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Failed to upload PDF');
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const hasDraggedFiles = (event: DragEvent<HTMLElement>) =>
+    Array.from(event.dataTransfer?.types ?? []).includes('Files');
+
+  const handleDragEnter = (event: DragEvent<HTMLElement>) => {
+    if (!hasDraggedFiles(event)) {
+      return;
+    }
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setIsDragActive(true);
+  };
+
+  const handleDragOver = (event: DragEvent<HTMLElement>) => {
+    if (!hasDraggedFiles(event)) {
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  };
+
+  const handleDragLeave = (event: DragEvent<HTMLElement>) => {
+    if (!hasDraggedFiles(event)) {
+      return;
+    }
+    event.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setIsDragActive(false);
+    }
+  };
+
+  const handleDrop = (event: DragEvent<HTMLElement>) => {
+    if (!hasDraggedFiles(event)) {
+      return;
+    }
+    event.preventDefault();
+    dragDepthRef.current = 0;
+    setIsDragActive(false);
+    const droppedFiles = Array.from(event.dataTransfer.files ?? []);
+    if (droppedFiles.length > 0) {
+      void handleUploadFiles(droppedFiles);
+    }
+  };
+
+  const handleDropZoneInputChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const selected = event.target.files ? Array.from(event.target.files) : [];
+    event.target.value = '';
+    if (selected.length > 0) {
+      void handleUploadFiles(selected);
+    }
+  };
+
   return (
-    <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+    <section
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+      className={clsx(
+        'relative rounded-lg border bg-white p-4 shadow-sm transition-colors dark:bg-slate-900',
+        isDragActive
+          ? 'border-blue-500 ring-2 ring-blue-500/30 dark:border-blue-400'
+          : 'border-slate-200 dark:border-slate-800',
+      )}
+    >
+      {isDragActive && (
+        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-lg border-2 border-dashed border-blue-500 bg-blue-50/90 p-4 text-center backdrop-blur-[1px] dark:border-blue-400 dark:bg-slate-900/90">
+          <div>
+            <p className="text-sm font-semibold text-blue-700 dark:text-blue-300">
+              Drop PDF to upload
+            </p>
+            <p className="mt-1 text-xs text-blue-600 dark:text-blue-400">
+              {currentFolder
+                ? `Uploading into "${currentFolder.name}"`
+                : 'Uploading into PdfAnnotator library'}
+            </p>
+          </div>
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
         <div>
           <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -169,10 +271,8 @@ export function OwnedLibraryView({
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <AddPdfButton
-            accessToken={accessToken}
-            targetFolderId={currentFolder?.id ?? null}
-            onUploaded={onUploaded}
-            onError={onError}
+            isUploading={isUploading}
+            onSelectFiles={(selected) => void handleUploadFiles(selected)}
           />
           <button
             type="button"
@@ -272,6 +372,30 @@ export function OwnedLibraryView({
           {error}
         </div>
       )}
+
+      <input
+        ref={dropInputRef}
+        type="file"
+        accept="application/pdf,.pdf"
+        multiple
+        className="hidden"
+        onChange={handleDropZoneInputChange}
+      />
+      <button
+        type="button"
+        disabled={isUploading}
+        onClick={() => dropInputRef.current?.click()}
+        className={clsx(
+          'mt-3 flex w-full items-center justify-center rounded-lg border border-dashed px-3 py-2.5 text-xs transition-colors',
+          isUploading
+            ? 'cursor-not-allowed border-slate-200 bg-slate-50 text-slate-400 dark:border-slate-800 dark:bg-slate-900'
+            : 'border-slate-300 bg-slate-50/70 text-slate-600 hover:border-blue-400 hover:bg-blue-50/50 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-800/40 dark:text-slate-300 dark:hover:border-blue-500 dark:hover:bg-slate-800',
+        )}
+      >
+        {isUploading
+          ? 'Uploading PDF to Google Drive…'
+          : 'Drag & drop PDF(s) anywhere here, or click to browse'}
+      </button>
 
       {visibleFolders.length > 0 && (
         <ul className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
