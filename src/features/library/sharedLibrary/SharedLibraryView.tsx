@@ -1,3 +1,4 @@
+import type { BookReadingState } from '../../../lib/idb';
 import { isPickerConfigured } from '../../drive/picker';
 import type { DriveFile } from '../../drive/types';
 import { BookList } from '../BookList';
@@ -6,6 +7,7 @@ import { AddSharedButton } from './AddSharedButton';
 interface SharedLibraryViewProps {
   accessToken: string;
   sharedFiles: DriveFile[];
+  readingStates?: Map<string, BookReadingState>;
   onAddedShared: (file: DriveFile) => void;
   onRemoveShared: (fileId: string) => void;
   onOpenBook: (file: DriveFile) => void;
@@ -15,6 +17,7 @@ interface SharedLibraryViewProps {
 export function SharedLibraryView({
   accessToken,
   sharedFiles,
+  readingStates,
   onAddedShared,
   onRemoveShared,
   onOpenBook,
@@ -50,6 +53,7 @@ export function SharedLibraryView({
       <BookList
         accessToken={accessToken}
         files={sharedFiles}
+        readingStates={readingStates}
         showOwnerEmail
         emptyMessage="No shared PDFs added yet. Click Add shared file to select a PDF shared with your Google account."
         onOpenBook={onOpenBook}

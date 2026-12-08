@@ -1,10 +1,18 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { PDFDocumentProxy, PDFPageProxy, PageViewport } from 'pdfjs-dist';
 import clsx from 'clsx';
 import type { Annotation, Rect } from '../../../types/annotation';
 import type { CollaboratorLayer } from '../../../types/collaborator';
 import type { DocumentModel, PageMetrics } from '../../../types/document';
 import { HIGHLIGHT_PALETTE } from '../../../lib/hash';
+import { computeProgressPct } from '../../../lib/readingStats';
 import {
   SelectionActionBar,
   type PendingSelectionAnchor,
@@ -33,6 +41,13 @@ interface PageViewProps {
   showToolbar?: boolean;
   selectedAnnotationId: string | null;
   scrollToPageRequest: { page: number; nonce: number } | null;
+  initialPage?: number;
+  initialScale?: number;
+  onReadingStateChange?: (state: {
+    page: number;
+    totalPages: number;
+    scale: number;
+  }) => void;
   onCreateAnnotation: (annotation: Annotation) => void;
   onSelectAnnotation: (id: string | null) => void;
   onToggleBookmark: (page: number) => void;
@@ -53,6 +68,9 @@ export function PageView({
   showToolbar = true,
   selectedAnnotationId,
   scrollToPageRequest,
+  initialPage,
+  initialScale,
+  onReadingStateChange,
   onCreateAnnotation,
   onSelectAnnotation,
   onToggleBookmark,
@@ -63,6 +81,12 @@ export function PageView({
   const lastSelectionRangeRef = useRef<Range | null>(null);
   const [scrollRoot, setScrollRoot] = useState<HTMLDivElement | null>(null);
   const pageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+  const initializedPdfRef = useRef<PDFDocumentProxy | null>(null);
+  const isZoomingRef = useRef(false);
+  const zoomUnlockRafRef = useRef<number | null>(null);
+  const pendingInitialScrollPageRef = useRef<number | null>(null);
+  const userScrolledRef = useRef(false);
+  const visiblePageRef = useRef(1);
 
   const setScrollContainerRef = useCallback((el: HTMLDivElement | null) => {
     scrollContainerRef.current = el;
@@ -88,6 +112,7 @@ export function PageView({
   );
 
   useEffect(() => {
+    visiblePageRef.current = visiblePage;
     setPageInput(String(visiblePage));
   }, [visiblePage]);
 
@@ -97,6 +122,39 @@ export function PageView({
     }
   }, [isEditingZoom, scale]);
 
+  useEffect(() => {
+    return () => {
+      if (zoomUnlockRafRef.current !== null) {
+        cancelAnimationFrame(zoomUnlockRafRef.current);
+      }
+    };
+  }, []);
+
+  const handleBeforeZoom = useCallback(() => {
+    isZoomingRef.current = true;
+    if (zoomUnlockRafRef.current !== null) {
+      cancelAnimationFrame(zoomUnlockRafRef.current);
+      zoomUnlockRafRef.current = null;
+    }
+  }, []);
+
+  const handleAfterZoom = useCallback(() => {
+    if (zoomUnlockRafRef.current !== null) {
+      cancelAnimationFrame(zoomUnlockRafRef.current);
+    }
+    zoomUnlockRafRef.current = requestAnimationFrame(() => {
+      zoomUnlockRafRef.current = requestAnimationFrame(() => {
+        isZoomingRef.current = false;
+        zoomUnlockRafRef.current = null;
+      });
+    });
+  }, []);
+
+  const handleUserZoomStart = useCallback(() => {
+    userScrolledRef.current = true;
+    handleBeforeZoom();
+  }, [handleBeforeZoom]);
+
   const { zoomToScale } = usePinchAndWheelZoom({
     scrollRoot,
     pagesWrapperRef,
@@ -105,6 +163,8 @@ export function PageView({
     minScale: MIN_SCALE,
     maxScale: MAX_SCALE,
     onCommitScale: setScale,
+    onBeforeZoom: handleUserZoomStart,
+    onAfterZoom: handleAfterZoom,
     zoomBadgeRef,
   });
 
@@ -123,6 +183,7 @@ export function PageView({
       if (!pdfDoc) {
         return;
       }
+      userScrolledRef.current = true;
       const clamped = Math.max(1, Math.min(pdfDoc.numPages, Math.round(pageNumber)));
       const target = pageRefs.current.get(clamped);
       target?.scrollIntoView({
@@ -180,30 +241,215 @@ export function PageView({
     const nextScale = Number(
       Math.min(MAX_SCALE, Math.max(MIN_SCALE, availableWidth / firstPage.width)).toFixed(2),
     );
-    setScale(nextScale);
-  }, [effectivePageMetrics]);
+    zoomToScale(nextScale);
+  }, [effectivePageMetrics, zoomToScale]);
 
-  useEffect(() => {
-    if (!pdfDoc) {
+  const centerPdfHorizontally = useCallback(() => {
+    const container = scrollContainerRef.current;
+    if (!container) {
       return;
     }
+    const maxLeft = Math.max(0, container.scrollWidth - container.clientWidth);
+    const activeEl = pageRefs.current.get(visiblePageRef.current);
+    let targetLeft = maxLeft / 2;
+    if (activeEl) {
+      const containerRect = container.getBoundingClientRect();
+      const pageRect = activeEl.getBoundingClientRect();
+      const pageCenterInScroll =
+        container.scrollLeft + (pageRect.left - containerRect.left) + pageRect.width / 2;
+      targetLeft = pageCenterInScroll - container.clientWidth / 2;
+    }
+    const clamped = Math.max(0, Math.min(maxLeft, targetLeft));
+    container.scrollTo({ left: clamped, behavior: 'smooth' });
+  }, []);
+
+  // Initialize scale and starting page once per newly opened pdfDoc.
+  useLayoutEffect(() => {
+    if (!pdfDoc) {
+      initializedPdfRef.current = null;
+      return;
+    }
+    if (initializedPdfRef.current === pdfDoc) {
+      return;
+    }
+    initializedPdfRef.current = pdfDoc;
+    userScrolledRef.current = false;
+
     const container = scrollContainerRef.current;
     const firstPage = effectivePageMetrics[0];
-    if (container && firstPage && container.clientWidth < firstPage.width + 32) {
-      fitToWidth();
-    } else {
-      setScale(1.1);
+    const hasSavedScale =
+      typeof initialScale === 'number' &&
+      Number.isFinite(initialScale) &&
+      initialScale >= MIN_SCALE &&
+      initialScale <= MAX_SCALE;
+
+    let targetScale = 1.1;
+    if (hasSavedScale) {
+      targetScale = Number(initialScale.toFixed(2));
+    } else if (container && firstPage && container.clientWidth < firstPage.width + 32) {
+      const availableWidth = Math.max(260, container.clientWidth - 24);
+      targetScale = Number(
+        Math.min(MAX_SCALE, Math.max(MIN_SCALE, availableWidth / firstPage.width)).toFixed(2),
+      );
     }
-    setVisiblePage(1);
+    setScale(targetScale);
+
+    const targetPage = Math.max(
+      1,
+      Math.min(pdfDoc.numPages, Math.round(initialPage ?? 1)),
+    );
+    visiblePageRef.current = targetPage;
+    setVisiblePage(targetPage);
     setPendingAnchor(null);
-  }, [pdfDoc, effectivePageMetrics.length, fitToWidth]);
+
+    if (targetPage > 1) {
+      handleBeforeZoom();
+      pendingInitialScrollPageRef.current = targetPage;
+      if (Math.abs(targetScale - scale) < 0.001) {
+        const el = pageRefs.current.get(targetPage);
+        if (el) {
+          el.scrollIntoView({ behavior: 'auto', block: 'start' });
+          pendingInitialScrollPageRef.current = null;
+          handleAfterZoom();
+        }
+      }
+    } else if (container) {
+      container.scrollTop = 0;
+    }
+  }, [
+    effectivePageMetrics,
+    handleAfterZoom,
+    handleBeforeZoom,
+    initialPage,
+    initialScale,
+    pdfDoc,
+    scale,
+  ]);
+
+  useLayoutEffect(() => {
+    const targetPage = pendingInitialScrollPageRef.current;
+    if (!targetPage || !pdfDoc) {
+      return;
+    }
+    const el = pageRefs.current.get(targetPage);
+    if (el) {
+      el.scrollIntoView({ behavior: 'auto', block: 'start' });
+      pendingInitialScrollPageRef.current = null;
+      handleAfterZoom();
+    }
+  }, [effectivePageMetrics, handleAfterZoom, pdfDoc, scale]);
+
+  // Keep restored page aligned if page metrics arrive before the user scrolls.
+  useLayoutEffect(() => {
+    if (
+      !pdfDoc ||
+      userScrolledRef.current ||
+      pendingInitialScrollPageRef.current !== null ||
+      visiblePageRef.current <= 1
+    ) {
+      return;
+    }
+    handleBeforeZoom();
+    pageRefs.current
+      .get(visiblePageRef.current)
+      ?.scrollIntoView({ behavior: 'auto', block: 'start' });
+    handleAfterZoom();
+  }, [effectivePageMetrics, fallbackPageSize, handleAfterZoom, handleBeforeZoom, pdfDoc]);
+
+  useEffect(() => {
+    if (!scrollRoot || !pdfDoc) {
+      return;
+    }
+
+    let rafId: number | null = null;
+    const computeVisiblePage = () => {
+      rafId = null;
+      if (isZoomingRef.current || pendingInitialScrollPageRef.current !== null) {
+        return;
+      }
+      const containerRect = scrollRoot.getBoundingClientRect();
+      if (containerRect.height <= 0) {
+        return;
+      }
+      const viewTop = containerRect.top;
+      const viewBottom = containerRect.bottom;
+      const viewCenter = (viewTop + viewBottom) / 2;
+
+      let bestPage: number | null = null;
+      let bestScore = -1;
+      let bestCenterDist = Infinity;
+
+      for (const [pageNum, el] of pageRefs.current.entries()) {
+        const rect = el.getBoundingClientRect();
+        const overlap = Math.max(
+          0,
+          Math.min(rect.bottom, viewBottom) - Math.max(rect.top, viewTop),
+        );
+        if (overlap <= 0) {
+          continue;
+        }
+        const coversCenter = rect.top <= viewCenter && rect.bottom >= viewCenter;
+        const score = overlap + (coversCenter ? 1 : 0);
+        const centerDist = Math.abs((rect.top + rect.bottom) / 2 - viewCenter);
+        if (
+          score > bestScore ||
+          (score === bestScore && centerDist < bestCenterDist)
+        ) {
+          bestScore = score;
+          bestCenterDist = centerDist;
+          bestPage = pageNum;
+        }
+      }
+
+      if (bestPage !== null) {
+        setVisiblePage((prev) => (prev === bestPage ? prev : bestPage));
+      }
+    };
+
+    const onScroll = () => {
+      if (rafId === null) {
+        rafId = requestAnimationFrame(computeVisiblePage);
+      }
+    };
+    const markUserScrolled = () => {
+      userScrolledRef.current = true;
+    };
+
+    scrollRoot.addEventListener('scroll', onScroll, { passive: true });
+    scrollRoot.addEventListener('wheel', markUserScrolled, { passive: true });
+    scrollRoot.addEventListener('touchstart', markUserScrolled, { passive: true });
+    scrollRoot.addEventListener('pointerdown', markUserScrolled, { passive: true });
+
+    return () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+      }
+      scrollRoot.removeEventListener('scroll', onScroll);
+      scrollRoot.removeEventListener('wheel', markUserScrolled);
+      scrollRoot.removeEventListener('touchstart', markUserScrolled);
+      scrollRoot.removeEventListener('pointerdown', markUserScrolled);
+    };
+  }, [pdfDoc, scrollRoot]);
+
+  useEffect(() => {
+    if (!pdfDoc || initializedPdfRef.current !== pdfDoc) {
+      return;
+    }
+    onReadingStateChange?.({
+      page: visiblePage,
+      totalPages: pdfDoc.numPages,
+      scale,
+    });
+  }, [onReadingStateChange, pdfDoc, scale, visiblePage]);
 
   useEffect(() => {
     if (!scrollToPageRequest) {
       return;
     }
+    userScrolledRef.current = true;
     const target = pageRefs.current.get(scrollToPageRequest.page);
     target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setVisiblePage(scrollToPageRequest.page);
   }, [scrollToPageRequest]);
 
   const resolveCurrentSelection = useCallback((): PendingSelectionAnchor | null => {
@@ -423,6 +669,9 @@ export function PageView({
               className="w-11 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-center text-xs font-semibold text-slate-800 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
             />
             <span className="font-semibold">/ {pdfDoc.numPages}</span>
+            <span className="text-[11px] font-medium text-slate-500 tabular-nums dark:text-slate-400">
+              ({computeProgressPct(visiblePage, pdfDoc.numPages)}%)
+            </span>
           </form>
 
           {outline.length > 0 && (
@@ -471,6 +720,14 @@ export function PageView({
         </div>
 
         <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={centerPdfHorizontally}
+            title="Center PDF horizontally at current zoom"
+            className="rounded border border-slate-300 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            Center
+          </button>
           <button
             type="button"
             onClick={fitToWidth}
@@ -593,7 +850,6 @@ export function PageView({
               onRestoreSelection={restoreLastSelection}
               onClearPendingSelection={clearPendingSelection}
               onJumpToPage={jumpToPage}
-              onBecameVisible={setVisiblePage}
               registerRef={(el) => {
                 if (el) {
                   pageRefs.current.set(metrics.page, el);
@@ -635,7 +891,6 @@ interface ScrollablePdfPageProps {
   onRestoreSelection: () => void;
   onClearPendingSelection: () => void;
   onJumpToPage: (page: number) => void;
-  onBecameVisible: (page: number) => void;
   registerRef: (el: HTMLDivElement | null) => void;
 }
 
@@ -664,7 +919,6 @@ function ScrollablePdfPage({
   onRestoreSelection,
   onClearPendingSelection,
   onJumpToPage,
-  onBecameVisible,
   registerRef,
 }: ScrollablePdfPageProps) {
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -702,25 +956,12 @@ function ScrollablePdfPage({
       { root: scrollRoot, rootMargin: '500px 0px' },
     );
 
-    const visibilityObserver = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting && entry.intersectionRatio >= 0.35) {
-            onBecameVisible(metrics.page);
-          }
-        }
-      },
-      { root: scrollRoot, threshold: [0.35, 0.65] },
-    );
-
     renderObserver.observe(el);
-    visibilityObserver.observe(el);
 
     return () => {
       renderObserver.disconnect();
-      visibilityObserver.disconnect();
     };
-  }, [metrics.page, onBecameVisible, scrollRoot]);
+  }, [scrollRoot]);
 
   useEffect(() => {
     if (!shouldRender) {

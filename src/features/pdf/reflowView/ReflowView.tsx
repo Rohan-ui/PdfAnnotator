@@ -36,6 +36,8 @@ interface ReflowViewProps {
   canEdit: boolean;
   isFullscreen?: boolean;
   showToolbar?: boolean;
+  initialPage?: number;
+  onPageChange?: (page: number, totalPages: number) => void;
   onCreateAnnotation: (annotation: Annotation) => void;
   onStrandedChange: (strandedIds: Set<string>) => void;
 }
@@ -62,12 +64,16 @@ export function ReflowView({
   canEdit,
   isFullscreen = false,
   showToolbar = true,
+  initialPage,
+  onPageChange,
   onCreateAnnotation,
   onStrandedChange,
 }: ReflowViewProps) {
+  const sectionRef = useRef<HTMLElement>(null);
   const articleRef = useRef<HTMLElement>(null);
   const reflowMapRef = useRef<ReflowDomMap | null>(null);
   const lastSelectionRangeRef = useRef<Range | null>(null);
+  const restoredModelRef = useRef<DocumentModel | null>(null);
 
   const [columnWidthPx, setColumnWidthPx] = useState(640);
   const [showFigures, setShowFigures] = useState(true);
@@ -220,6 +226,77 @@ export function ReflowView({
     };
   }, [documentModel, layers, onStrandedChange, paragraphs]);
 
+  // Restore scroll to saved page once per documentModel in reflow view.
+  useLayoutEffect(() => {
+    const article = articleRef.current;
+    if (!article || !documentModel || documentModel.isScanned || paragraphs.length === 0) {
+      return;
+    }
+    if (restoredModelRef.current === documentModel) {
+      return;
+    }
+    restoredModelRef.current = documentModel;
+    if (initialPage && initialPage > 1) {
+      const target = article.querySelector<HTMLElement>(
+        `[data-reflow-page="${initialPage}"]`,
+      ) ?? article.querySelector<HTMLElement>(`[data-para-page="${initialPage}"]`);
+      target?.scrollIntoView({ behavior: 'auto', block: 'start' });
+    }
+  }, [documentModel, initialPage, paragraphs.length]);
+
+  // Track visible page while scrolling reflow content.
+  useEffect(() => {
+    const article = articleRef.current;
+    if (!article || !documentModel || documentModel.isScanned || !onPageChange) {
+      return;
+    }
+    const scrollTarget: HTMLElement | Window =
+      isFullscreen && sectionRef.current ? sectionRef.current : window;
+
+    let rafId: number | null = null;
+    const updateReflowPage = () => {
+      rafId = null;
+      const topThreshold =
+        isFullscreen && sectionRef.current
+          ? sectionRef.current.getBoundingClientRect().top + 80
+          : 120;
+      const nodes = article.querySelectorAll<HTMLElement>('[data-para-page]');
+      let activePage: number | null = null;
+      for (const node of nodes) {
+        const rect = node.getBoundingClientRect();
+        const pageNum = Number(node.dataset.paraPage);
+        if (!Number.isFinite(pageNum)) {
+          continue;
+        }
+        if (rect.top <= topThreshold) {
+          activePage = pageNum;
+        } else {
+          if (activePage === null) {
+            activePage = pageNum;
+          }
+          break;
+        }
+      }
+      if (activePage !== null) {
+        onPageChange(activePage, documentModel.numPages);
+      }
+    };
+
+    const onScroll = () => {
+      if (rafId === null) {
+        rafId = requestAnimationFrame(updateReflowPage);
+      }
+    };
+
+    scrollTarget.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+      }
+      scrollTarget.removeEventListener('scroll', onScroll);
+    };
+  }, [documentModel, isFullscreen, onPageChange, paragraphs.length]);
+
   const resolveCurrentSelection = useCallback((): PendingSelectionAnchor | null => {
     if (!documentModel || !articleRef.current || !reflowMapRef.current || !canEdit) {
       return null;
@@ -338,6 +415,7 @@ export function ReflowView({
 
   return (
     <section
+      ref={sectionRef}
       className={clsx(
         'bg-white p-3 sm:p-5 dark:bg-slate-900',
         isFullscreen
@@ -431,7 +509,12 @@ export function ReflowView({
           const figureUrl = isNewPage ? figureImages.get(para.page) : undefined;
 
           return (
-            <div key={para.id} className="space-y-2">
+            <div
+              key={para.id}
+              data-para-page={para.page}
+              data-reflow-page={isNewPage ? para.page : undefined}
+              className="space-y-2"
+            >
               {figureUrl && (
                 <figure className="overflow-hidden rounded-md border border-slate-200 bg-slate-50 p-2">
                   <img

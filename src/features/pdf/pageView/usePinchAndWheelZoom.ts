@@ -16,6 +16,8 @@ interface UsePinchAndWheelZoomOptions {
   minScale: number;
   maxScale: number;
   onCommitScale: (nextScale: number) => void;
+  onBeforeZoom?: () => void;
+  onAfterZoom?: () => void;
   zoomBadgeRef: RefObject<HTMLDivElement | null>;
 }
 
@@ -32,6 +34,8 @@ export function usePinchAndWheelZoom({
   minScale,
   maxScale,
   onCommitScale,
+  onBeforeZoom,
+  onAfterZoom,
   zoomBadgeRef,
 }: UsePinchAndWheelZoomOptions) {
   const latestScaleRef = useRef(scale);
@@ -136,6 +140,11 @@ export function usePinchAndWheelZoom({
   const zoomToScale = useCallback(
     (nextScaleRaw: number, focalClientX?: number, focalClientY?: number) => {
       const nextScale = clampScale(nextScaleRaw);
+      flashZoomBadge(nextScale);
+      if (Math.abs(nextScale - latestScaleRef.current) < 0.001) {
+        return;
+      }
+      onBeforeZoom?.();
       const container = scrollRoot;
       if (container) {
         const rect = container.getBoundingClientRect();
@@ -143,10 +152,16 @@ export function usePinchAndWheelZoom({
         const cy = focalClientY ?? rect.top + rect.height / 2;
         pendingAnchorRef.current = captureFocalAnchor(cx, cy);
       }
-      flashZoomBadge(nextScale);
       onCommitScale(nextScale);
     },
-    [captureFocalAnchor, clampScale, flashZoomBadge, onCommitScale, scrollRoot],
+    [
+      captureFocalAnchor,
+      clampScale,
+      flashZoomBadge,
+      onBeforeZoom,
+      onCommitScale,
+      scrollRoot,
+    ],
   );
 
   useLayoutEffect(() => {
@@ -155,8 +170,9 @@ export function usePinchAndWheelZoom({
     if (anchor) {
       pendingAnchorRef.current = null;
       applyScrollAnchor(anchor);
+      onAfterZoom?.();
     }
-  }, [applyScrollAnchor, scale]);
+  }, [applyScrollAnchor, onAfterZoom, scale]);
 
   useEffect(() => {
     const container = scrollRoot;
@@ -255,10 +271,13 @@ export function usePinchAndWheelZoom({
 
       flashZoomBadge(lastScale, false);
       if (Math.abs(lastScale - latestScaleRef.current) >= 0.01) {
+        onBeforeZoom?.();
         pendingAnchorRef.current = anchor;
         onCommitScale(lastScale);
       } else {
+        onBeforeZoom?.();
         applyScrollAnchor(anchor);
+        onAfterZoom?.();
       }
     };
 
@@ -303,6 +322,8 @@ export function usePinchAndWheelZoom({
     captureFocalAnchor,
     clampScale,
     flashZoomBadge,
+    onAfterZoom,
+    onBeforeZoom,
     onCommitScale,
     pagesWrapperRef,
     scrollRoot,

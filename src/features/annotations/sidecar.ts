@@ -13,6 +13,7 @@ import {
   listFiles,
   updateFile,
 } from '../drive/driveClient';
+import { READING_STATE_FILE_NAME } from '../drive/readingSync';
 import {
   FOLDER_MIME_TYPE,
   ensureFolderPath,
@@ -208,6 +209,7 @@ export async function loadAllSidecarsForPdf(params: {
       for (const f of siblingJsons.files) {
         if (
           f.name !== legacySidecarName &&
+          f.name !== READING_STATE_FILE_NAME &&
           f.name.endsWith('.json') &&
           !directJsons.some((existing) => existing.id === f.id)
         ) {

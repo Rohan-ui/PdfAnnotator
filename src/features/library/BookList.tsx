@@ -1,9 +1,12 @@
+import type { BookReadingState } from '../../lib/idb';
+import { computeProgressPct, formatReadingDuration } from '../../lib/readingStats';
 import type { DriveFile } from '../drive/types';
 import { PdfCoverThumbnail } from './PdfCoverThumbnail';
 
 interface BookListProps {
   accessToken: string;
   files: DriveFile[];
+  readingStates?: Map<string, BookReadingState>;
   emptyMessage: string;
   showOwnerEmail?: boolean;
   onOpenBook: (file: DriveFile) => void;
@@ -13,6 +16,7 @@ interface BookListProps {
 export function BookList({
   accessToken,
   files,
+  readingStates,
   emptyMessage,
   showOwnerEmail = false,
   onOpenBook,
@@ -31,6 +35,15 @@ export function BookList({
       {files.map((file) => {
         const ownerEmail =
           file.owners?.[0]?.emailAddress ?? file.owners?.[0]?.displayName;
+        const reading = readingStates?.get(file.id);
+        const hasProgress = Boolean(reading && reading.totalPages > 0);
+        const progressPct = hasProgress
+          ? computeProgressPct(reading!.lastPage, reading!.totalPages)
+          : 0;
+        const hasResumableState = Boolean(
+          reading && (reading.lastPage > 1 || reading.totalReadingMs >= 1000),
+        );
+
         return (
           <li
             key={file.id}
@@ -57,6 +70,25 @@ export function BookList({
                       ? new Date(file.modifiedTime).toLocaleDateString()
                       : 'Google Drive PDF'}
                 </p>
+
+                {hasProgress && reading && (
+                  <div className="mt-2 space-y-1">
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                      <div
+                        className="h-full rounded-full bg-blue-600 transition-all dark:bg-blue-500"
+                        style={{ width: `${progressPct}%` }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-1 text-[10px] font-medium text-slate-500 tabular-nums dark:text-slate-400">
+                      <span>
+                        p.{reading.lastPage}/{reading.totalPages} · {progressPct}%
+                      </span>
+                      {reading.totalReadingMs >= 1000 && (
+                        <span>{formatReadingDuration(reading.totalReadingMs)}</span>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             </button>
 
@@ -66,7 +98,7 @@ export function BookList({
                 onClick={() => onOpenBook(file)}
                 className="flex-1 rounded bg-slate-900 px-2 py-1 text-[11px] font-medium text-white hover:bg-slate-700 dark:bg-blue-600 dark:hover:bg-blue-500"
               >
-                Open
+                {hasResumableState ? 'Continue' : 'Open'}
               </button>
               {onRemoveBook && (
                 <button

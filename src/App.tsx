@@ -23,6 +23,11 @@ import {
   getFileMetadata,
   listFiles,
 } from './features/drive/driveClient';
+import {
+  pullAndMergeReadingStatesFromDrive,
+  resetReadingSyncSession,
+  syncDirtyReadingStatesToDrive,
+} from './features/drive/readingSync';
 import { isPickerConfigured, pickDriveJson } from './features/drive/picker';
 import type { DriveFile } from './features/drive/types';
 import { flatten } from './features/export/flatten';
@@ -41,11 +46,17 @@ import { userHue } from './lib/hash';
 import {
   addSharedLibraryFile,
   getCachedPdf,
+  getReadingState,
+  listReadingStates,
   listSharedLibraryFiles,
   putCachedPdf,
+  putReadingState,
   removeSharedLibraryFile,
   setLayerVisibility,
+  type BookReadingState,
 } from './lib/idb';
+import { debounce } from './lib/debounce';
+import { computeProgressPct, formatReadingDuration } from './lib/readingStats';
 import { useAppRouter } from './lib/router';
 import { useTheme } from './lib/theme';
 import type { Annotation } from './types/annotation';
@@ -103,22 +114,93 @@ export function App() {
     page: number;
     nonce: number;
   } | null>(null);
+  const [readingStates, setReadingStates] = useState<Map<string, BookReadingState>>(
+    () => new Map(),
+  );
+  const [restoredBookState, setRestoredBookState] = useState<{
+    fileId: string;
+    page: number;
+    scale?: number;
+  } | null>(null);
+  const [activeReadingDisplay, setActiveReadingDisplay] = useState<{
+    page: number;
+    totalPages: number;
+    totalReadingMs: number;
+  } | null>(null);
 
   const loadingTaskRef = useRef<PDFDocumentLoadingTask | null>(null);
   const activeBookIdRef = useRef<string | null>(null);
+  const activeReadingRef = useRef<BookReadingState | null>(null);
+  const lastActivityAtRef = useRef<number>(Date.now());
 
   const readerMode: 'page' | 'reflow' =
     route.name === 'reader' ? route.view : 'page';
 
+  const flushActiveReadingState = useCallback(async () => {
+    const current = activeReadingRef.current;
+    if (!current || !current.dirty) {
+      return;
+    }
+    const snapshot: BookReadingState = {
+      ...current,
+      updatedAt: Date.now(),
+    };
+    activeReadingRef.current = snapshot;
+    setReadingStates((prev) => {
+      const next = new Map(prev);
+      next.set(snapshot.fileId, snapshot);
+      return next;
+    });
+    try {
+      await putReadingState(snapshot);
+    } catch {
+      // Ignore IndexedDB quota/private mode errors.
+    }
+  }, []);
+
+  const syncReadingBatchToDrive = useCallback(async () => {
+    if (!accessToken) {
+      return;
+    }
+    try {
+      const updatedMap = await syncDirtyReadingStatesToDrive(accessToken);
+      if (updatedMap) {
+        setReadingStates(updatedMap);
+        const active = activeReadingRef.current;
+        if (active) {
+          const synced = updatedMap.get(active.fileId);
+          if (synced && !synced.dirty && active.updatedAt <= synced.updatedAt) {
+            active.dirty = false;
+          }
+        }
+      }
+    } catch {
+      // Keep dirty flag in IndexedDB so the next close/session retries automatically.
+    }
+  }, [accessToken]);
+
+  const debouncedReadingSaver = useMemo(
+    () =>
+      debounce(() => {
+        void flushActiveReadingState();
+      }, 600),
+    [flushActiveReadingState],
+  );
+
   const setReaderMode = useCallback(
     (view: 'page' | 'reflow') => {
+      if (activeReadingRef.current && activeReadingRef.current.lastView !== view) {
+        activeReadingRef.current.lastView = view;
+        activeReadingRef.current.dirty = true;
+        debouncedReadingSaver();
+      }
       if (route.name === 'reader') {
         navigate({ name: 'reader', fileId: route.fileId, view }, true);
       } else if (activeFile) {
         navigate({ name: 'reader', fileId: activeFile.id, view });
       }
     },
-    [activeFile, navigate, route],
+    [activeFile, debouncedReadingSaver, navigate, route],
   );
 
   useEffect(() => {
@@ -175,6 +257,30 @@ export function App() {
     void listSharedLibraryFiles().then(setSharedFiles);
   }, [accessToken]);
 
+  useEffect(() => {
+    void listReadingStates().then(setReadingStates);
+  }, []);
+
+  useEffect(() => {
+    if (!accessToken) {
+      resetReadingSyncSession();
+      return;
+    }
+    let cancelled = false;
+    void pullAndMergeReadingStatesFromDrive(accessToken)
+      .then((merged) => {
+        if (!cancelled) {
+          setReadingStates(merged);
+        }
+      })
+      .catch(() => {
+        // Offline / transient Drive error: keep local IndexedDB state intact.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [accessToken]);
+
   const debouncedSaver = useMemo(
     () =>
       createDebouncedSidecarSaver((result) => {
@@ -189,10 +295,14 @@ export function App() {
   );
 
   useEffect(() => {
-    const flushPending = () => debouncedSaver.flush();
+    const flushPending = () => {
+      debouncedSaver.flush();
+      debouncedReadingSaver.flush();
+      void flushActiveReadingState().then(() => syncReadingBatchToDrive());
+    };
     const onVisChange = () => {
       if (document.visibilityState === 'hidden') {
-        debouncedSaver.flush();
+        flushPending();
       }
     };
     window.addEventListener('pagehide', flushPending);
@@ -200,9 +310,82 @@ export function App() {
     return () => {
       window.removeEventListener('pagehide', flushPending);
       document.removeEventListener('visibilitychange', onVisChange);
-      debouncedSaver.flush();
+      flushPending();
     };
-  }, [debouncedSaver]);
+  }, [
+    debouncedReadingSaver,
+    debouncedSaver,
+    flushActiveReadingState,
+    syncReadingBatchToDrive,
+  ]);
+
+  // Track active reading time only when reader is open, visible, and recently active.
+  useEffect(() => {
+    if (route.name !== 'reader' || !activeFile || !pdfDoc) {
+      return;
+    }
+
+    lastActivityAtRef.current = Date.now();
+    const markActive = () => {
+      lastActivityAtRef.current = Date.now();
+    };
+
+    window.addEventListener('pointerdown', markActive, { passive: true });
+    window.addEventListener('keydown', markActive, { passive: true });
+    window.addEventListener('wheel', markActive, { passive: true });
+    window.addEventListener('touchstart', markActive, { passive: true });
+    document.addEventListener('scroll', markActive, { capture: true, passive: true });
+
+    let lastTickAt = Date.now();
+    let lastPersistedAt = Date.now();
+
+    const intervalId = window.setInterval(() => {
+      const now = Date.now();
+      const delta = Math.min(2000, Math.max(0, now - lastTickAt));
+      lastTickAt = now;
+
+      const current = activeReadingRef.current;
+      if (
+        !current ||
+        current.fileId !== activeFile.id ||
+        document.visibilityState !== 'visible' ||
+        now - lastActivityAtRef.current > 60_000
+      ) {
+        return;
+      }
+
+      current.totalReadingMs += delta;
+      current.dirty = true;
+      setActiveReadingDisplay({
+        page: current.lastPage,
+        totalPages: current.totalPages,
+        totalReadingMs: current.totalReadingMs,
+      });
+
+      if (now - lastPersistedAt >= 10_000) {
+        lastPersistedAt = now;
+        void flushActiveReadingState();
+      }
+    }, 1000);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('pointerdown', markActive);
+      window.removeEventListener('keydown', markActive);
+      window.removeEventListener('wheel', markActive);
+      window.removeEventListener('touchstart', markActive);
+      document.removeEventListener('scroll', markActive, { capture: true });
+      debouncedReadingSaver.flush();
+      void flushActiveReadingState().then(() => syncReadingBatchToDrive());
+    };
+  }, [
+    activeFile,
+    debouncedReadingSaver,
+    flushActiveReadingState,
+    pdfDoc,
+    route.name,
+    syncReadingBatchToDrive,
+  ]);
 
   const canEdit = accessCapability !== 'view' && Boolean(accessToken && user);
   const authorHue = useMemo(() => (user ? userHue(user.sub) : 45), [user]);
@@ -249,8 +432,14 @@ export function App() {
     setIsLoadingFiles(true);
     setLibraryError(null);
     try {
-      const response = await listFiles(accessToken);
+      const [response, mergedReading] = await Promise.all([
+        listFiles(accessToken),
+        pullAndMergeReadingStatesFromDrive(accessToken).catch(() => null),
+      ]);
       setOwnedFiles(response.files);
+      if (mergedReading) {
+        setReadingStates(mergedReading);
+      }
     } catch (err) {
       setLibraryError(
         err instanceof Error ? err.message : 'Failed to list Drive files',
@@ -334,8 +523,14 @@ export function App() {
         return;
       }
       debouncedSaver.flush();
+      debouncedReadingSaver.flush();
+      await flushActiveReadingState();
+      void syncReadingBatchToDrive();
+
+      const savedReading = await getReadingState(file.id).catch(() => undefined);
+      const targetView = updateUrl ? (savedReading?.lastView ?? 'page') : readerMode;
       if (updateUrl) {
-        navigate({ name: 'reader', fileId: file.id, view: 'page' });
+        navigate({ name: 'reader', fileId: file.id, view: targetView });
       }
       setIsOpeningBook(true);
       setOpenError(null);
@@ -382,6 +577,43 @@ export function App() {
           layers: initialLayers,
         });
 
+        const clampedPage = Math.max(
+          1,
+          Math.min(loadedPdf.numPages, Math.round(savedReading?.lastPage ?? 1)),
+        );
+        const initialReading: BookReadingState = {
+          fileId: file.id,
+          lastPage: clampedPage,
+          furthestPage: Math.max(
+            clampedPage,
+            savedReading?.furthestPage ?? clampedPage,
+          ),
+          totalPages: loadedPdf.numPages,
+          lastScale: savedReading?.lastScale,
+          lastView: targetView,
+          totalReadingMs: savedReading?.totalReadingMs ?? 0,
+          lastOpenedAt: Date.now(),
+          updatedAt: Date.now(),
+          dirty: savedReading ? Boolean(savedReading.dirty) : true,
+        };
+        activeReadingRef.current = initialReading;
+        setRestoredBookState({
+          fileId: file.id,
+          page: clampedPage,
+          scale: savedReading?.lastScale,
+        });
+        setActiveReadingDisplay({
+          page: clampedPage,
+          totalPages: loadedPdf.numPages,
+          totalReadingMs: initialReading.totalReadingMs,
+        });
+        setReadingStates((prev) => {
+          const next = new Map(prev);
+          next.set(file.id, initialReading);
+          return next;
+        });
+        void putReadingState(initialReading);
+
         setAccessCapability(capability);
         setActiveFile(file);
         setActivePdfBytes(pdfBytes);
@@ -427,7 +659,17 @@ export function App() {
         setIsOpeningBook(false);
       }
     },
-    [accessToken, debouncedSaver, navigate, openPdfLayers, user],
+    [
+      accessToken,
+      debouncedReadingSaver,
+      debouncedSaver,
+      flushActiveReadingState,
+      navigate,
+      openPdfLayers,
+      readerMode,
+      syncReadingBatchToDrive,
+      user,
+    ],
   );
 
   // Deep-link / Back-Forward support for /reader/:fileId
@@ -466,6 +708,45 @@ export function App() {
       cancelled = true;
     };
   }, [accessToken, isOpeningBook, openBookInternal, ownedFiles, route, sharedFiles]);
+
+  const handleReadingProgressUpdate = useCallback(
+    (update: { page: number; totalPages: number; scale?: number }) => {
+      const current = activeReadingRef.current;
+      if (!current || !activeFile || current.fileId !== activeFile.id) {
+        return;
+      }
+      const clampedPage = Math.max(
+        1,
+        Math.min(update.totalPages, Math.round(update.page)),
+      );
+      const nextScale =
+        update.scale !== undefined ? update.scale : current.lastScale;
+      const changed =
+        current.lastPage !== clampedPage ||
+        current.totalPages !== update.totalPages ||
+        current.lastScale !== nextScale;
+      if (!changed) {
+        return;
+      }
+      current.lastPage = clampedPage;
+      current.furthestPage = Math.max(current.furthestPage, clampedPage);
+      current.totalPages = update.totalPages;
+      current.lastScale = nextScale;
+      current.dirty = true;
+      setRestoredBookState({
+        fileId: current.fileId,
+        page: clampedPage,
+        scale: nextScale,
+      });
+      setActiveReadingDisplay({
+        page: clampedPage,
+        totalPages: update.totalPages,
+        totalReadingMs: current.totalReadingMs,
+      });
+      debouncedReadingSaver();
+    },
+    [activeFile, debouncedReadingSaver],
+  );
 
   const handleOpenBook = useCallback(
     (file: DriveFile) => {
@@ -931,6 +1212,7 @@ export function App() {
                   <OwnedLibraryView
                     accessToken={accessToken}
                     files={ownedFiles}
+                    readingStates={readingStates}
                     activeFolderId={route.folderId}
                     isLoading={isLoadingFiles}
                     error={libraryError}
@@ -951,6 +1233,7 @@ export function App() {
                   <SharedLibraryView
                     accessToken={accessToken}
                     sharedFiles={sharedFiles}
+                    readingStates={readingStates}
                     onAddedShared={(file) => void handleAddSharedFile(file)}
                     onRemoveShared={(fileId) => void handleRemoveSharedFile(fileId)}
                     onOpenBook={handleOpenBook}
@@ -989,6 +1272,18 @@ export function App() {
                     <h2 className="min-w-0 truncate text-sm font-semibold text-slate-700 dark:text-slate-200">
                       {activeFile ? activeFile.name : 'Loading PDF…'}
                     </h2>
+                    {activeFile && activeReadingDisplay && (
+                      <span
+                        title="Reading progress and time spent on this PDF"
+                        className="shrink-0 rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 tabular-nums dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                      >
+                        {computeProgressPct(
+                          activeReadingDisplay.page,
+                          activeReadingDisplay.totalPages,
+                        )}
+                        % • {formatReadingDuration(activeReadingDisplay.totalReadingMs)}
+                      </span>
+                    )}
                   </div>
 
                   {/* Desktop toolbar controls (mobile uses bottom-right Notepad FAB) */}
@@ -1131,6 +1426,17 @@ export function App() {
                         showToolbar={!isFullscreen || showFullscreenControls}
                         selectedAnnotationId={selectedAnnotationId}
                         scrollToPageRequest={scrollToPageRequest}
+                        initialPage={
+                          restoredBookState?.fileId === activeFile?.id
+                            ? restoredBookState?.page
+                            : undefined
+                        }
+                        initialScale={
+                          restoredBookState?.fileId === activeFile?.id
+                            ? restoredBookState?.scale
+                            : undefined
+                        }
+                        onReadingStateChange={handleReadingProgressUpdate}
                         onCreateAnnotation={handleCreateAnnotation}
                         onSelectAnnotation={selectAnnotation}
                         onToggleBookmark={handleToggleBookmark}
@@ -1144,6 +1450,14 @@ export function App() {
                         canEdit={canEdit}
                         isFullscreen={isFullscreen}
                         showToolbar={!isFullscreen || showFullscreenControls}
+                        initialPage={
+                          restoredBookState?.fileId === activeFile?.id
+                            ? restoredBookState?.page
+                            : undefined
+                        }
+                        onPageChange={(page, totalPages) =>
+                          handleReadingProgressUpdate({ page, totalPages })
+                        }
                         onCreateAnnotation={handleCreateAnnotation}
                         onStrandedChange={setStrandedAnnotationIds}
                       />

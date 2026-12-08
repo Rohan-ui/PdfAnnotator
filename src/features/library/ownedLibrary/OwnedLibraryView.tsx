@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import clsx from 'clsx';
+import type { BookReadingState } from '../../../lib/idb';
 import { createFile } from '../../drive/driveClient';
 import { FOLDER_MIME_TYPE } from '../../drive/folders';
 import { isPickerConfigured, pickDrivePdf } from '../../drive/picker';
@@ -12,6 +13,7 @@ import { AddPdfButton } from './AddPdfButton';
 interface OwnedLibraryViewProps {
   accessToken: string;
   files: DriveFile[];
+  readingStates?: Map<string, BookReadingState>;
   activeFolderId: string | null;
   isLoading: boolean;
   error: string | null;
@@ -25,6 +27,7 @@ interface OwnedLibraryViewProps {
 export function OwnedLibraryView({
   accessToken,
   files,
+  readingStates,
   activeFolderId,
   isLoading,
   error,
@@ -318,6 +321,7 @@ export function OwnedLibraryView({
       <BookList
         accessToken={accessToken}
         files={visiblePdfs}
+        readingStates={readingStates}
         emptyMessage={
           currentFolder
             ? `No PDFs inside "${currentFolder.name}" yet. Click Upload PDF to store one here.`

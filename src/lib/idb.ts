@@ -40,6 +40,20 @@ export interface CachedCoverRecord {
   cachedAt: number;
 }
 
+export interface BookReadingState {
+  fileId: string;
+  lastPage: number;
+  furthestPage: number;
+  totalPages: number;
+  lastScale?: number;
+  lastView?: 'page' | 'reflow';
+  totalReadingMs: number;
+  lastOpenedAt: number;
+  updatedAt: number;
+  /** True when local edits have not yet been batch-synced to Drive. */
+  dirty?: boolean;
+}
+
 interface PdfAnnotatorDB extends DBSchema {
   pdfs: {
     key: string;
@@ -62,10 +76,14 @@ interface PdfAnnotatorDB extends DBSchema {
     key: string;
     value: CachedCoverRecord;
   };
+  readingState: {
+    key: string;
+    value: BookReadingState;
+  };
 }
 
 const DB_NAME = 'pdf-annotator-byoc';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 
 let dbPromise: Promise<IDBPDatabase<PdfAnnotatorDB>> | null = null;
 
@@ -88,6 +106,9 @@ function getDb(): Promise<IDBPDatabase<PdfAnnotatorDB>> {
         }
         if (!db.objectStoreNames.contains('covers')) {
           db.createObjectStore('covers', { keyPath: 'fileId' });
+        }
+        if (!db.objectStoreNames.contains('readingState')) {
+          db.createObjectStore('readingState', { keyPath: 'fileId' });
         }
       },
     });
@@ -173,6 +194,24 @@ export async function setLayerVisibility(
     visibility,
     updatedAt: Date.now(),
   });
+}
+
+export async function getReadingState(
+  fileId: string,
+): Promise<BookReadingState | undefined> {
+  const db = await getDb();
+  return db.get('readingState', fileId);
+}
+
+export async function putReadingState(record: BookReadingState): Promise<void> {
+  const db = await getDb();
+  await db.put('readingState', record);
+}
+
+export async function listReadingStates(): Promise<Map<string, BookReadingState>> {
+  const db = await getDb();
+  const all = await db.getAll('readingState');
+  return new Map(all.map((rec) => [rec.fileId, rec]));
 }
 
 /**
