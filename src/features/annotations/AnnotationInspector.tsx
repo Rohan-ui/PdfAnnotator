@@ -66,10 +66,10 @@ export function AnnotationInspector({
         role="dialog"
         aria-label="Annotation details"
         className={clsx(
-          'fixed left-1/2 -translate-x-1/2 rounded-2xl border border-slate-200 bg-white/95 p-3.5 shadow-2xl ring-1 ring-slate-900/10 backdrop-blur-md dark:border-slate-700/80 dark:bg-slate-900/95 dark:ring-white/10',
+          'fixed left-1/2 -translate-x-1/2 rounded-2xl border border-[#232831] bg-[#1C2129]/95 p-3.5 text-[#E6E9EE] shadow-2xl backdrop-blur-md',
           isEditingNote
-            ? 'top-3 z-[65] w-[min(26rem,calc(100vw-1.5rem))] sm:top-8'
-            : 'bottom-20 z-[52] w-[min(24rem,calc(100vw-1.5rem))] sm:bottom-5 sm:left-auto sm:right-20 sm:translate-x-0',
+            ? 'top-4 z-[65] w-[min(26rem,calc(100vw-1.5rem))] sm:top-8'
+            : 'bottom-20 z-[52] w-[min(24rem,calc(100vw-1.5rem))] sm:bottom-20 sm:left-auto sm:right-6 sm:translate-x-0',
         )}
       >
       <div className="flex items-center justify-between gap-2">

@@ -1,10 +1,12 @@
 import {
   useCallback,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type Ref,
 } from 'react';
 import { OPS, type PDFDocumentProxy } from 'pdfjs-dist';
 import clsx from 'clsx';
@@ -28,6 +30,11 @@ import {
   supportsCssCustomHighlights,
 } from './reflowHighlight';
 
+export interface ReflowViewHandle {
+  scrollToPage: (pageNumber: number) => void;
+  openNoteIfSelected: () => boolean;
+}
+
 interface ReflowViewProps {
   pdfDoc: PDFDocumentProxy | null;
   documentModel: DocumentModel | null;
@@ -35,7 +42,11 @@ interface ReflowViewProps {
   authorHue: number;
   canEdit: boolean;
   isFullscreen?: boolean;
+  focusMode?: boolean;
   showToolbar?: boolean;
+  columnWidthPx?: number;
+  showFigures?: boolean;
+  readerRef?: Ref<ReflowViewHandle>;
   initialPage?: number;
   onPageChange?: (page: number, totalPages: number) => void;
   onCreateAnnotation: (annotation: Annotation) => void;
@@ -63,7 +74,11 @@ export function ReflowView({
   authorHue,
   canEdit,
   isFullscreen = false,
+  focusMode = false,
   showToolbar = true,
+  columnWidthPx: controlledColumnWidthPx,
+  showFigures: controlledShowFigures,
+  readerRef,
   initialPage,
   onPageChange,
   onCreateAnnotation,
@@ -75,12 +90,15 @@ export function ReflowView({
   const lastSelectionRangeRef = useRef<Range | null>(null);
   const restoredModelRef = useRef<DocumentModel | null>(null);
 
-  const [columnWidthPx, setColumnWidthPx] = useState(640);
-  const [showFigures, setShowFigures] = useState(true);
+  const [internalColumnWidthPx, setInternalColumnWidthPx] = useState(640);
+  const [internalShowFigures, setInternalShowFigures] = useState(true);
+  const columnWidthPx = controlledColumnWidthPx ?? internalColumnWidthPx;
+  const showFigures = controlledShowFigures ?? internalShowFigures;
   const [figureImages, setFigureImages] = useState<Map<number, string>>(new Map());
   const [pendingAnchor, setPendingAnchor] = useState<PendingSelectionAnchor | null>(
     null,
   );
+  const [openNoteNonce, setOpenNoteNonce] = useState(0);
   const [selectedColor, setSelectedColor] = useState<string>(
     HIGHLIGHT_PALETTE[0].hex,
   );
@@ -251,13 +269,15 @@ export function ReflowView({
       return;
     }
     const scrollTarget: HTMLElement | Window =
-      isFullscreen && sectionRef.current ? sectionRef.current : window;
+      (focusMode || isFullscreen) && sectionRef.current
+        ? sectionRef.current
+        : window;
 
     let rafId: number | null = null;
     const updateReflowPage = () => {
       rafId = null;
       const topThreshold =
-        isFullscreen && sectionRef.current
+        (focusMode || isFullscreen) && sectionRef.current
           ? sectionRef.current.getBoundingClientRect().top + 80
           : 120;
       const nodes = article.querySelectorAll<HTMLElement>('[data-para-page]');
@@ -295,7 +315,7 @@ export function ReflowView({
       }
       scrollTarget.removeEventListener('scroll', onScroll);
     };
-  }, [documentModel, isFullscreen, onPageChange, paragraphs.length]);
+  }, [documentModel, focusMode, isFullscreen, onPageChange, paragraphs.length]);
 
   const resolveCurrentSelection = useCallback((): PendingSelectionAnchor | null => {
     if (!documentModel || !articleRef.current || !reflowMapRef.current || !canEdit) {
@@ -338,6 +358,34 @@ export function ReflowView({
     lastSelectionRangeRef.current = null;
     window.getSelection()?.removeAllRanges();
   }, []);
+
+  useImperativeHandle(
+    readerRef,
+    () => ({
+      scrollToPage: (pageNumber: number) => {
+        const article = articleRef.current;
+        if (!article) return;
+        const target =
+          article.querySelector<HTMLElement>(
+            `[data-reflow-page="${pageNumber}"]`,
+          ) ??
+          article.querySelector<HTMLElement>(
+            `[data-para-page="${pageNumber}"]`,
+          );
+        target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      },
+      openNoteIfSelected: () => {
+        const resolved = resolveCurrentSelection() ?? pendingAnchor;
+        if (!resolved) {
+          return false;
+        }
+        setPendingAnchor(resolved);
+        setOpenNoteNonce((n) => n + 1);
+        return true;
+      },
+    }),
+    [pendingAnchor, resolveCurrentSelection],
+  );
 
   useSelectionCapture(captureReflowSelection);
 
@@ -388,27 +436,40 @@ export function ReflowView({
 
   if (!documentModel) {
     return (
-      <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-        <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-          Reflow View
-        </h2>
-        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-          Open a PDF to read extracted text in a mobile-friendly reflow column.
-        </p>
+      <section
+        className={clsx(
+          'p-6 text-center',
+          focusMode
+            ? 'flex h-full items-center justify-center bg-[#0F1216] text-[#A9B1BD]'
+            : 'rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900',
+        )}
+      >
+        <div>
+          <h2 className="text-sm font-semibold text-[#E6E9EE]">Reflow View</h2>
+          <p className="mt-1 text-xs text-[#A9B1BD]">
+            Extracting document text for reflow reading…
+          </p>
+        </div>
       </section>
     );
   }
 
   if (documentModel.isScanned) {
     return (
-      <section className="rounded-lg border border-amber-200 bg-amber-50 p-5">
-        <h2 className="text-sm font-semibold text-amber-900">
-          Reflow disabled for scanned PDF
-        </h2>
-        <p className="mt-1 text-xs text-amber-800">
-          No extractable text layer was detected in this document. Switch back to{' '}
-          <strong>Page View</strong> to read and annotate it.
-        </p>
+      <section
+        className={clsx(
+          'p-6',
+          focusMode
+            ? 'flex h-full items-center justify-center bg-[#0F1216] text-center'
+            : 'rounded-lg border border-amber-200 bg-amber-50 p-5',
+        )}
+      >
+        <div className="max-w-sm rounded-xl border border-[#232831] bg-[#1C2129] p-5 text-[#E6E9EE]">
+          <h2 className="text-sm font-semibold">Reflow disabled for scanned PDF</h2>
+          <p className="mt-1 text-xs text-[#A9B1BD]">
+            No extractable text layer was detected. Switch back to Page View to read and annotate.
+          </p>
+        </div>
       </section>
     );
   }
@@ -417,10 +478,14 @@ export function ReflowView({
     <section
       ref={sectionRef}
       className={clsx(
-        'bg-white p-3 sm:p-5 dark:bg-slate-900',
-        isFullscreen
-          ? 'h-full overflow-auto'
-          : 'rounded-lg border border-slate-200 shadow-sm dark:border-slate-800',
+        focusMode
+          ? 'h-full overflow-auto bg-[#0F1216] px-4 py-6 text-[#E6E9EE] sm:px-8'
+          : clsx(
+              'bg-white p-3 sm:p-5 dark:bg-slate-900',
+              isFullscreen
+                ? 'h-full overflow-auto'
+                : 'rounded-lg border border-slate-200 shadow-sm dark:border-slate-800',
+            ),
       )}
     >
       {showToolbar && (
@@ -441,7 +506,7 @@ export function ReflowView({
             <input
               type="checkbox"
               checked={showFigures}
-              onChange={(e) => setShowFigures(e.target.checked)}
+              onChange={(e) => setInternalShowFigures(e.target.checked)}
               className="rounded border-slate-300 dark:border-slate-700"
             />
             <span>Figures</span>
@@ -455,7 +520,7 @@ export function ReflowView({
               max={860}
               step={20}
               value={columnWidthPx}
-              onChange={(e) => setColumnWidthPx(Number(e.target.value))}
+              onChange={(e) => setInternalColumnWidthPx(Number(e.target.value))}
               className="w-24 accent-slate-900 sm:w-32 dark:accent-blue-500"
             />
             <span className="w-11 text-right tabular-nums">{columnWidthPx}px</span>
@@ -502,7 +567,12 @@ export function ReflowView({
           clearPendingSelection();
         }}
         style={{ maxWidth: `${columnWidthPx}px` }}
-        className="mx-auto space-y-4 text-[15px] leading-relaxed text-slate-800 sm:text-base dark:text-slate-200"
+        className={clsx(
+          'mx-auto space-y-4 text-[15px] leading-relaxed sm:text-base',
+          focusMode
+            ? 'text-[#E6E9EE]'
+            : 'text-slate-800 dark:text-slate-200',
+        )}
       >
         {paragraphs.map((para, idx) => {
           const isNewPage = idx === 0 || paragraphs[idx - 1].page !== para.page;
@@ -530,7 +600,14 @@ export function ReflowView({
 
               <p className="break-words">
                 {isNewPage && (
-                  <span className="mr-2 inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-500">
+                  <span
+                    className={clsx(
+                      'mr-2 inline-block rounded px-1.5 py-0.5 text-[11px] font-semibold',
+                      focusMode
+                        ? 'bg-[#1C2129] text-[#A9B1BD]'
+                        : 'bg-slate-100 text-slate-500',
+                    )}
+                  >
                     p.{para.page}
                   </span>
                 )}
@@ -575,6 +652,7 @@ export function ReflowView({
           pendingAnchor={pendingAnchor}
           authorHue={authorHue}
           selectedColor={selectedColor}
+          openNoteNonce={openNoteNonce}
           onColorChange={setSelectedColor}
           onHighlight={(colorHex) => commitAnnotation('highlight', colorHex)}
           onCommentSubmit={(comment, colorHex) =>

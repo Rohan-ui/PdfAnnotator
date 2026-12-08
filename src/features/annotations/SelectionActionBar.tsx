@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import clsx from 'clsx';
-import { HIGHLIGHT_PALETTE, hueToSolidColor } from '../../lib/hash';
+import { PRIMARY_HIGHLIGHT_PALETTE, hueToSolidColor } from '../../lib/hash';
 import type { Rect, TextAnchor } from '../../types/annotation';
 
 export interface PendingSelectionAnchor {
@@ -12,6 +12,7 @@ interface SelectionActionBarProps {
   pendingAnchor: PendingSelectionAnchor | null;
   authorHue: number;
   selectedColor: string;
+  openNoteNonce?: number;
   onColorChange: (colorHex: string) => void;
   onHighlight: (colorHex: string) => void;
   onCommentSubmit: (comment: string, colorHex: string) => void;
@@ -22,6 +23,7 @@ export function SelectionActionBar({
   pendingAnchor,
   authorHue,
   selectedColor,
+  openNoteNonce = 0,
   onColorChange,
   onHighlight,
   onCommentSubmit,
@@ -30,6 +32,12 @@ export function SelectionActionBar({
   const [isCommenting, setIsCommenting] = useState(false);
   const [commentDraft, setCommentDraft] = useState('');
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (openNoteNonce > 0 && pendingAnchor) {
+      setIsCommenting(true);
+    }
+  }, [openNoteNonce, pendingAnchor]);
 
   if (!pendingAnchor) {
     return null;
@@ -77,17 +85,17 @@ export function SelectionActionBar({
           role="dialog"
           aria-modal="true"
           aria-label="Add note to selection"
-          className="fixed top-3 left-1/2 z-[65] w-[min(26rem,calc(100vw-1.5rem))] -translate-x-1/2 rounded-2xl border border-slate-200 bg-white p-4 text-slate-900 shadow-2xl ring-1 ring-slate-900/10 sm:top-8 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:ring-white/10"
+          className="fixed top-4 left-1/2 z-[65] w-[min(26rem,calc(100vw-1.5rem))] -translate-x-1/2 rounded-2xl border border-[#232831] bg-[#1C2129] p-4 text-[#E6E9EE] shadow-2xl sm:top-8"
         >
           <div className="mb-2.5 flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            <span className="text-xs font-semibold uppercase tracking-wide text-[#A9B1BD]">
               Add note
             </span>
             <button
               type="button"
               onClick={() => setIsCommenting(false)}
               aria-label="Back to highlight bar"
-              className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              className="rounded-lg p-1 text-[#A9B1BD] hover:bg-white/10 hover:text-[#E6E9EE]"
             >
               <svg
                 className="h-4 w-4"
@@ -101,12 +109,12 @@ export function SelectionActionBar({
             </button>
           </div>
 
-          <div className="mb-3 flex items-stretch gap-2.5 rounded-xl bg-slate-50 px-2.5 py-2 dark:bg-slate-950/70">
+          <div className="mb-3 flex items-stretch gap-2.5 rounded-xl bg-[#0F1216] px-2.5 py-2">
             <span
               style={{ backgroundColor: activeHex }}
               className="w-1 shrink-0 rounded-full"
             />
-            <p className="line-clamp-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+            <p className="line-clamp-2 text-xs leading-relaxed text-[#A9B1BD]">
               “{preview}”
             </p>
           </div>
@@ -125,12 +133,12 @@ export function SelectionActionBar({
             }}
             placeholder="Write your note here…"
             autoFocus
-            className="w-full resize-none rounded-xl border border-slate-300 bg-white px-3 py-2 text-base leading-relaxed text-slate-900 placeholder-slate-400 focus:border-blue-500 focus:outline-none sm:text-sm dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+            className="w-full resize-none rounded-xl border border-[#232831] bg-[#0F1216] px-3 py-2 text-base leading-relaxed text-[#E6E9EE] placeholder-[#A9B1BD]/60 focus:border-[#3B82F6] focus:outline-none sm:text-sm"
           />
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
-              {HIGHLIGHT_PALETTE.map((swatch) => {
+              {PRIMARY_HIGHLIGHT_PALETTE.map((swatch) => {
                 const isActive =
                   activeHex.toLowerCase() === swatch.hex.toLowerCase();
                 return (
@@ -144,7 +152,7 @@ export function SelectionActionBar({
                     className={clsx(
                       'h-5 w-5 rounded-full transition-transform',
                       isActive
-                        ? 'scale-115 ring-2 ring-slate-900 ring-offset-2 dark:ring-white dark:ring-offset-slate-900'
+                        ? 'scale-115 ring-2 ring-[#E6E9EE] ring-offset-2 ring-offset-[#1C2129]'
                         : 'opacity-80 hover:opacity-100',
                     )}
                   />
@@ -156,7 +164,7 @@ export function SelectionActionBar({
               <button
                 type="button"
                 onClick={() => setIsCommenting(false)}
-                className="rounded-lg px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                className="rounded-lg px-3 py-1.5 text-xs font-medium text-[#A9B1BD] hover:bg-white/10 hover:text-[#E6E9EE]"
               >
                 Cancel
               </button>
@@ -164,7 +172,7 @@ export function SelectionActionBar({
                 type="button"
                 onClick={handleSaveComment}
                 disabled={!commentDraft.trim()}
-                className="rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-45"
+                className="rounded-lg bg-[#3B82F6] px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 Save note
               </button>
@@ -176,31 +184,11 @@ export function SelectionActionBar({
   }
 
   return (
-    <div className="sticky bottom-16 z-30 mx-auto mt-3 w-fit max-w-[calc(100%-1rem)] sm:bottom-4">
-      <div className="overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-900/95 text-white shadow-2xl ring-1 ring-white/10 backdrop-blur-md dark:border-slate-600/80 dark:bg-slate-800/95">
-        <div className="flex flex-wrap items-center gap-1.5 px-2.5 py-2">
-          <span
-            title="Tap a color to highlight in 1 tap"
-            className="flex items-center gap-1 pl-1 pr-0.5 text-[11px] font-medium text-slate-300"
-          >
-            <svg
-              className="h-3.5 w-3.5 text-amber-300"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={2}
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="m9 11-6 6v3h9l3-3m-6-6 6-6a2.12 2.12 0 1 1 3 3l-6 6m-3-3 3 3"
-              />
-            </svg>
-            <span className="hidden sm:inline">Highlight</span>
-          </span>
-
-          <div className="flex items-center gap-1.5 px-1">
-            {HIGHLIGHT_PALETTE.map((swatch) => {
+    <div className="pointer-events-auto fixed bottom-5 left-1/2 z-40 w-fit max-w-[calc(100%-6rem)] -translate-x-1/2">
+      <div className="overflow-hidden rounded-full border border-[#232831] bg-[#1C2129]/95 text-[#E6E9EE] shadow-2xl backdrop-blur-md">
+        <div className="flex flex-wrap items-center gap-1.5 px-3 py-2">
+          <div className="flex items-center gap-2 px-1">
+            {PRIMARY_HIGHLIGHT_PALETTE.map((swatch) => {
               const isActive =
                 activeHex.toLowerCase() === swatch.hex.toLowerCase();
               return (
@@ -216,9 +204,9 @@ export function SelectionActionBar({
                   }}
                   style={{ backgroundColor: swatch.hex }}
                   className={clsx(
-                    'h-6 w-6 rounded-full transition-transform active:scale-95',
+                    'h-5 w-5 rounded-full transition-transform active:scale-95',
                     isActive
-                      ? 'scale-110 ring-2 ring-white ring-offset-2 ring-offset-slate-900'
+                      ? 'scale-110 ring-2 ring-[#E6E9EE] ring-offset-2 ring-offset-[#1C2129]'
                       : 'opacity-90 hover:scale-110 hover:opacity-100',
                   )}
                 />
@@ -226,16 +214,16 @@ export function SelectionActionBar({
             })}
           </div>
 
-          <span className="mx-0.5 h-5 w-px bg-white/15" aria-hidden="true" />
+          <span className="mx-0.5 h-5 w-px bg-[#232831]" aria-hidden="true" />
 
           <button
             type="button"
             onPointerDown={(e) => e.preventDefault()}
             onClick={() => setIsCommenting(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-white/12 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-white/20"
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#3B82F6]/20 px-3 py-1 text-xs font-medium text-[#E6E9EE] hover:bg-[#3B82F6]/35"
           >
             <svg
-              className="h-3.5 w-3.5"
+              className="h-3.5 w-3.5 text-[#3B82F6]"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
@@ -247,7 +235,7 @@ export function SelectionActionBar({
                 d="M7 8h10M7 12h6m-1 8-4-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-3l-4 4Z"
               />
             </svg>
-            <span>Note</span>
+            <span>Add note</span>
           </button>
 
           <button

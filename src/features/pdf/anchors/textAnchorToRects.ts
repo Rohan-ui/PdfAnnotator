@@ -224,7 +224,7 @@ function findFirstOverlappingItem(
   return null;
 }
 
-function mergeLineRects(rects: Rect[]): Rect[] {
+export function mergeLineRects(rects: Rect[]): Rect[] {
   if (rects.length <= 1) {
     return rects;
   }

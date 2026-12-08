@@ -57,7 +57,7 @@ export function PdfCoverThumbnail({
     <div
       ref={hostRef}
       className={clsx(
-        'relative overflow-hidden bg-slate-100 dark:bg-slate-800',
+        'relative overflow-hidden bg-black/[0.04] dark:bg-white/[0.06]',
         className,
       )}
     >

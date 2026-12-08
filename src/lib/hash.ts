@@ -70,6 +70,8 @@ export const HIGHLIGHT_PALETTE = [
   { id: 'purple', label: 'Purple', hex: '#c084fc' },
 ] as const;
 
+export const PRIMARY_HIGHLIGHT_PALETTE = HIGHLIGHT_PALETTE.slice(0, 4);
+
 export function hexToRgbUnit(
   hex: string,
 ): { r: number; g: number; b: number } | null {

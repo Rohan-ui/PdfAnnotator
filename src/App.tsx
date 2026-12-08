@@ -1,15 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist';
-import clsx from 'clsx';
 import { LoadingScreen } from './components/LoadingScreen';
 import { MobileFabMenu } from './components/MobileFabMenu';
-import { NavSidebar } from './components/NavSidebar';
 import { NotepadLogo } from './components/NotepadLogo';
 import { GOOGLE_CLIENT_ID } from './features/auth/AuthProvider';
 import { LoginButton } from './features/auth/LoginButton';
 import { useAuth } from './features/auth/useAuth';
 import { AnnotationInspector } from './features/annotations/AnnotationInspector';
-import { LayerPanel } from './features/annotations/LayerPanel';
 import {
   cacheLayerLocally,
   createDebouncedSidecarSaver,
@@ -31,16 +28,19 @@ import {
 import { isPickerConfigured, pickDriveJson } from './features/drive/picker';
 import type { DriveFile } from './features/drive/types';
 import { flatten } from './features/export/flatten';
-import { OwnedLibraryView } from './features/library/ownedLibrary/OwnedLibraryView';
-import { SharedLibraryView } from './features/library/sharedLibrary/SharedLibraryView';
+import { EditorialLibraryView } from './features/library/EditorialLibraryView';
+import {
+  EditorialNavbar,
+  type LibraryTab,
+} from './features/library/EditorialNavbar';
+import { uploadPdfFiles } from './features/library/ownedLibrary/uploadPdf';
 import { textAnchorToRects } from './features/pdf/anchors/textAnchorToRects';
 import { buildDocumentModel } from './features/pdf/documentModel/buildDocumentModel';
-import { PageView } from './features/pdf/pageView/PageView';
 import {
   buildPdfDocumentParams,
   ensurePdfWorkerConfigured,
 } from './features/pdf/pdfWorker';
-import { ReflowView } from './features/pdf/reflowView/ReflowView';
+import { FocusReaderView } from './features/reader/FocusReaderView';
 import { SettingsView } from './features/settings/SettingsView';
 import { userHue } from './lib/hash';
 import {
@@ -56,7 +56,6 @@ import {
   type BookReadingState,
 } from './lib/idb';
 import { debounce } from './lib/debounce';
-import { computeProgressPct, formatReadingDuration } from './lib/readingStats';
 import { useAppRouter } from './lib/router';
 import { useTheme } from './lib/theme';
 import type { Annotation } from './types/annotation';
@@ -102,13 +101,10 @@ export function App() {
   const [isOpeningBook, setIsOpeningBook] = useState(false);
   const [isSyncingLayers, setIsSyncingLayers] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [isUploadingPdf, setIsUploadingPdf] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [showFullscreenPanel, setShowFullscreenPanel] = useState(false);
-  const [showFullscreenControls, setShowFullscreenControls] = useState(false);
-  const [showMobileNotesDrawer, setShowMobileNotesDrawer] = useState(false);
-  const [isSidebarOpen, setIsSidebarOpen] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
-  );
+  const [libraryTab, setLibraryTab] = useState<LibraryTab>('library');
+  const [librarySearchQuery, setLibrarySearchQuery] = useState('');
   const [openError, setOpenError] = useState<string | null>(null);
   const [scrollToPageRequest, setScrollToPageRequest] = useState<{
     page: number;
@@ -213,13 +209,11 @@ export function App() {
     const onFullscreenChange = () => {
       if (!document.fullscreenElement) {
         setIsFullscreen(false);
-        setShowFullscreenControls(false);
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && isFullscreen && !document.fullscreenElement) {
         setIsFullscreen(false);
-        setShowFullscreenControls(false);
       }
     };
     document.addEventListener('fullscreenchange', onFullscreenChange);
@@ -232,7 +226,6 @@ export function App() {
 
   const toggleFullscreen = useCallback(async () => {
     if (!isFullscreen) {
-      setShowFullscreenControls(false);
       setIsFullscreen(true);
       try {
         await document.documentElement.requestFullscreen?.();
@@ -242,7 +235,6 @@ export function App() {
       return;
     }
 
-    setShowFullscreenControls(false);
     setIsFullscreen(false);
     if (document.fullscreenElement) {
       try {
@@ -389,16 +381,6 @@ export function App() {
 
   const canEdit = accessCapability !== 'view' && Boolean(accessToken && user);
   const authorHue = useMemo(() => (user ? userHue(user.sub) : 45), [user]);
-  const totalNotesCount = useMemo(
-    () =>
-      layers
-        .filter((l) => l.visible)
-        .reduce(
-          (sum, l) => sum + l.annotations.length + (l.bookmarks?.length ?? 0),
-          0,
-        ),
-    [layers],
-  );
 
   const scheduleOwnLayerSave = useCallback(
     (immediate = false) => {
@@ -518,7 +500,7 @@ export function App() {
   }, [refreshActiveSidecars]);
 
   const openBookInternal = useCallback(
-    async (file: DriveFile, updateUrl: boolean) => {
+    async (file: DriveFile, updateUrl: boolean, overridePage?: number) => {
       if (!accessToken) {
         return;
       }
@@ -579,7 +561,10 @@ export function App() {
 
         const clampedPage = Math.max(
           1,
-          Math.min(loadedPdf.numPages, Math.round(savedReading?.lastPage ?? 1)),
+          Math.min(
+            loadedPdf.numPages,
+            Math.round(overridePage ?? savedReading?.lastPage ?? 1),
+          ),
         );
         const initialReading: BookReadingState = {
           fileId: file.id,
@@ -749,10 +734,54 @@ export function App() {
   );
 
   const handleOpenBook = useCallback(
-    (file: DriveFile) => {
-      void openBookInternal(file, true);
+    (file: DriveFile, jumpPage?: number) => {
+      if (activeBookIdRef.current === file.id && pdfDoc) {
+        const targetView = activeReadingRef.current?.lastView ?? 'page';
+        navigate({ name: 'reader', fileId: file.id, view: targetView });
+        if (jumpPage && jumpPage > 0) {
+          setScrollToPageRequest({ page: jumpPage, nonce: Date.now() });
+        }
+        return;
+      }
+      void openBookInternal(file, true, jumpPage);
     },
-    [openBookInternal],
+    [navigate, openBookInternal, pdfDoc],
+  );
+
+  const handleUploadPdfFiles = useCallback(
+    async (files: File[]) => {
+      if (!accessToken || files.length === 0 || isUploadingPdf) {
+        return;
+      }
+      const targetFolderId =
+        route.name === 'library' &&
+        route.folderId &&
+        route.folderId !== '__shared__'
+          ? route.folderId
+          : null;
+      setIsUploadingPdf(true);
+      setLibraryError(null);
+      try {
+        await uploadPdfFiles({
+          accessToken,
+          targetFolderId,
+          files,
+          onUploaded: (created) => {
+            setOwnedFiles((prev) => [
+              created,
+              ...prev.filter((f) => f.id !== created.id),
+            ]);
+          },
+        });
+      } catch (err) {
+        setLibraryError(
+          err instanceof Error ? err.message : 'Failed to upload PDF',
+        );
+      } finally {
+        setIsUploadingPdf(false);
+      }
+    },
+    [accessToken, isUploadingPdf, route],
   );
 
   const handleCreateAnnotation = useCallback(
@@ -947,48 +976,101 @@ export function App() {
     return null;
   }, [layers, selectedAnnotationId]);
 
-  const layerPanelNode = (
-    <LayerPanel
-      layers={layers}
-      currentUserId={user?.sub ?? null}
-      canEdit={canEdit}
-      selectedAnnotationId={selectedAnnotationId}
-      strandedAnnotationIds={strandedAnnotationIds}
-      isReflowMode={readerMode === 'reflow'}
-      syncStatus={syncStatus}
-      syncError={syncError}
-      canImportJson={Boolean(activeFile && isPickerConfigured())}
-      onImportJson={() => void handleImportSidecarJson()}
-      onToggleVisibility={handleToggleLayerVisibility}
-      onSelectAnnotation={(ann, jumpToPageView) => {
-        selectAnnotation(ann.id);
-        setShowMobileNotesDrawer(false);
-        if (jumpToPageView || readerMode === 'page') {
-          setReaderMode('page');
-          setScrollToPageRequest({
-            page: ann.textAnchor.page,
-            nonce: Date.now(),
-          });
-        }
-      }}
-      onUpdateComment={handleUpdateComment}
-      onUpdateColor={handleUpdateColor}
-      onDeleteAnnotation={handleDeleteAnnotation}
-      onSelectBookmark={(bm) => {
-        setShowMobileNotesDrawer(false);
-        setReaderMode('page');
-        setScrollToPageRequest({
-          page: bm.page,
-          nonce: Date.now(),
-        });
-      }}
-      onUpdateBookmarkLabel={handleUpdateBookmarkLabel}
-      onDeleteBookmark={handleDeleteBookmark}
-    />
-  );
+  const exitReaderToLibrary = useCallback(() => {
+    if (isFullscreen) {
+      void toggleFullscreen();
+    }
+    navigate({ name: 'library', folderId: null });
+  }, [isFullscreen, navigate, toggleFullscreen]);
+
+  const exitReaderToSettings = useCallback(() => {
+    if (isFullscreen) {
+      void toggleFullscreen();
+    }
+    navigate({ name: 'settings' });
+  }, [isFullscreen, navigate, toggleFullscreen]);
+
+  if (accessToken && route.name === 'reader') {
+    return (
+      <>
+        {isOpeningBook && (
+          <LoadingScreen
+            overlay
+            message="Opening PDF…"
+            submessage="Loading document pages and annotations"
+          />
+        )}
+        <FocusReaderView
+          activeFile={activeFile}
+          pdfDoc={pdfDoc}
+          documentModel={documentModel}
+          layers={layers}
+          currentUserId={user?.sub ?? null}
+          authorHue={authorHue}
+          canEdit={canEdit}
+          accessCapability={accessCapability}
+          readerMode={readerMode}
+          isFullscreen={isFullscreen}
+          isSyncingLayers={isSyncingLayers}
+          isExporting={isExporting}
+          hasPdfBytes={Boolean(activePdfBytes)}
+          canImportJson={Boolean(activeFile && isPickerConfigured())}
+          resolvedTheme={resolvedTheme}
+          syncStatus={syncStatus}
+          syncError={syncError}
+          openError={openError}
+          selectedAnnotationId={selectedAnnotationId}
+          strandedAnnotationIds={strandedAnnotationIds}
+          scrollToPageRequest={scrollToPageRequest}
+          initialPage={
+            restoredBookState?.fileId === activeFile?.id
+              ? restoredBookState?.page
+              : undefined
+          }
+          initialScale={
+            restoredBookState?.fileId === activeFile?.id
+              ? restoredBookState?.scale
+              : undefined
+          }
+          readingStats={activeReadingDisplay}
+          onExitToLibrary={exitReaderToLibrary}
+          onOpenSettings={exitReaderToSettings}
+          onToggleTheme={toggleTheme}
+          onSetReaderMode={setReaderMode}
+          onToggleFullscreen={() => void toggleFullscreen()}
+          onReadingStateChange={handleReadingProgressUpdate}
+          onCreateAnnotation={handleCreateAnnotation}
+          onSelectAnnotation={selectAnnotation}
+          onUpdateComment={handleUpdateComment}
+          onUpdateColor={handleUpdateColor}
+          onDeleteAnnotation={handleDeleteAnnotation}
+          onToggleBookmark={handleToggleBookmark}
+          onUpdateBookmarkLabel={handleUpdateBookmarkLabel}
+          onDeleteBookmark={handleDeleteBookmark}
+          onToggleLayerVisibility={handleToggleLayerVisibility}
+          onSyncLayers={() => void refreshActiveSidecars()}
+          onImportJson={() => void handleImportSidecarJson()}
+          onExport={(mode) => void handleExport(mode)}
+          onStrandedChange={setStrandedAnnotationIds}
+        />
+        {selectedItem && (
+          <AnnotationInspector
+            annotation={selectedItem.annotation}
+            layer={selectedItem.layer}
+            isOwn={selectedItem.layer.authorId === user?.sub}
+            canEdit={canEdit}
+            onUpdateColor={handleUpdateColor}
+            onUpdateComment={handleUpdateComment}
+            onDelete={handleDeleteAnnotation}
+            onClose={() => selectAnnotation(null)}
+          />
+        )}
+      </>
+    );
+  }
 
   return (
-    <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+    <div className="flex min-h-screen flex-col bg-[#F6F1E8] text-[#2B2118] dark:bg-[#1A1612] dark:text-[#F3ECE2]">
       {isOpeningBook && (
         <LoadingScreen
           overlay
@@ -997,570 +1079,173 @@ export function App() {
         />
       )}
 
-      <header className="sticky top-0 z-30 w-full border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex w-full items-center justify-between gap-4 px-3 py-2.5 sm:px-6">
-          <div className="flex min-w-0 items-center gap-3">
-            {accessToken && (
-              <button
-                type="button"
-                aria-label={isSidebarOpen ? 'Close navigation drawer' : 'Open navigation drawer'}
-                aria-expanded={isSidebarOpen}
-                onClick={() => setIsSidebarOpen((prev) => !prev)}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-slate-200 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-              >
-                <svg
-                  viewBox="0 0 20 20"
-                  fill="none"
-                  className="h-4 w-4"
-                  aria-hidden="true"
-                >
-                  <path
-                    d="M3 5h14M3 10h14M3 15h14"
-                    stroke="currentColor"
-                    strokeWidth="1.8"
-                    strokeLinecap="round"
-                  />
-                </svg>
-              </button>
-            )}
+      <EditorialNavbar
+        activeSection={route.name === 'settings' ? 'settings' : libraryTab}
+        searchQuery={librarySearchQuery}
+        isUploading={isUploadingPdf}
+        isSignedIn={Boolean(accessToken)}
+        resolvedTheme={resolvedTheme}
+        onSelectTab={(tab) => {
+          setLibraryTab(tab);
+          if (route.name !== 'library') {
+            navigate({ name: 'library', folderId: null });
+          }
+        }}
+        onOpenSettings={() => navigate({ name: 'settings' })}
+        onSearchChange={(q) => {
+          setLibrarySearchQuery(q);
+          if (route.name !== 'library') {
+            navigate({ name: 'library', folderId: null });
+          }
+        }}
+        onUploadFiles={(files) => void handleUploadPdfFiles(files)}
+        onToggleTheme={toggleTheme}
+        onFilesLoaded={handleFilesLoaded}
+      />
 
-            <a
-              href="/library"
-              onClick={(e) => {
-                e.preventDefault();
-                navigate({ name: 'library', folderId: null });
-              }}
-              className="flex min-w-0 items-center gap-2 text-slate-900 dark:text-slate-100"
-            >
-              <NotepadLogo className="h-6 w-6 shrink-0" />
-              <div className="min-w-0">
-                <h1 className="text-base font-semibold tracking-tight sm:text-lg">
-                  PdfAnnotator
-                </h1>
-              </div>
-            </a>
-
-            {accessToken && (
-              <nav
-                aria-label="Primary"
-                className="hidden items-center gap-1 pl-2 text-xs md:flex"
-              >
-                <a
-                  href="/library"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate({ name: 'library', folderId: null });
-                  }}
-                  className={clsx(
-                    'rounded-md px-2.5 py-1.5 font-medium transition-colors',
-                    route.name === 'library'
-                      ? 'bg-slate-900 text-white dark:bg-blue-600'
-                      : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800',
-                  )}
-                >
-                  Library
-                </a>
-                {activeFile && (
-                  <a
-                    href={`/reader/${encodeURIComponent(activeFile.id)}`}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      navigate({
-                        name: 'reader',
-                        fileId: activeFile.id,
-                        view: readerMode,
-                      });
-                    }}
-                    className={clsx(
-                      'max-w-[200px] truncate rounded-md px-2.5 py-1.5 font-medium transition-colors',
-                      route.name === 'reader'
-                        ? 'bg-slate-900 text-white dark:bg-blue-600'
-                        : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800',
-                    )}
-                  >
-                    {activeFile.name}
-                  </a>
-                )}
-                <a
-                  href="/settings"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate({ name: 'settings' });
-                  }}
-                  className={clsx(
-                    'rounded-md px-2.5 py-1.5 font-medium transition-colors',
-                    route.name === 'settings'
-                      ? 'bg-slate-900 text-white dark:bg-blue-600'
-                      : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800',
-                  )}
-                >
-                  Settings
-                </a>
-              </nav>
-            )}
-          </div>
-
-          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-            <button
-              type="button"
-              onClick={toggleTheme}
-              aria-label={
-                resolvedTheme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'
-              }
-              className="hidden rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 sm:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-            >
-              {resolvedTheme === 'dark' ? 'Light' : 'Dark'}
-            </button>
-            <LoginButton onFilesLoaded={handleFilesLoaded} />
-          </div>
-        </div>
-      </header>
-
-      <div className="flex min-h-0 flex-1">
-        {accessToken && (
-          <NavSidebar
-            isOpen={isSidebarOpen}
-            route={route}
-            activeFile={activeFile}
-            ownedFiles={ownedFiles}
-            sharedFilesCount={sharedFiles.length}
-            resolvedTheme={resolvedTheme}
-            onNavigate={(nextRoute) => navigate(nextRoute)}
-            onToggleTheme={toggleTheme}
-            onCloseMobile={() => setIsSidebarOpen(false)}
-          />
-        )}
-
-        <main className="min-w-0 flex-1 space-y-4 px-3 py-4 pb-20 sm:space-y-6 sm:px-6 sm:py-6 sm:pb-6">
+      <main className="min-w-0 flex-1">
         {!GOOGLE_CLIENT_ID && (
-          <div
-            role="status"
-            className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200"
-          >
-            <p className="font-medium">Google OAuth Client ID not configured</p>
-            <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">
-              Copy <code>.env.local.example</code> to <code>.env.local</code> and
-              set <code>VITE_GOOGLE_CLIENT_ID</code>,{' '}
-              <code>VITE_GOOGLE_API_KEY</code>, and{' '}
-              <code>VITE_GOOGLE_APP_ID</code>. See <code>README.md</code>.
-            </p>
+          <div className="mx-auto max-w-6xl px-4 pt-5 sm:px-6">
+            <div
+              role="status"
+              className="rounded-[14px] border border-[#E6DEC8] bg-[#FDFBF7] p-4 text-sm text-[#2B2118] dark:border-[#362D24] dark:bg-[#241E18] dark:text-[#F3ECE2]"
+            >
+              <p className="font-serif font-semibold">
+                Google OAuth Client ID not configured
+              </p>
+              <p className="mt-1 text-xs text-[#736355] dark:text-[#B3A496]">
+                Copy <code>.env.local.example</code> to <code>.env.local</code> and
+                set <code>VITE_GOOGLE_CLIENT_ID</code>,{' '}
+                <code>VITE_GOOGLE_API_KEY</code>, and{' '}
+                <code>VITE_GOOGLE_APP_ID</code>. See <code>README.md</code>.
+              </p>
+            </div>
           </div>
         )}
 
         {sessionExpired && (
-          <div
-            role="alert"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200"
-          >
-            <span>Your Google Drive session expired. Click to continue.</span>
-            <LoginButton onFilesLoaded={handleFilesLoaded} label="Continue session" />
+          <div className="mx-auto max-w-6xl px-4 pt-5 sm:px-6">
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-[#B4532A]/40 bg-[#FDF3EE] p-4 text-sm text-[#8D3917] dark:border-[#B4532A]/50 dark:bg-[#2F1E17] dark:text-[#F4B497]"
+            >
+              <span>Your Google Drive session expired. Click to continue.</span>
+              <LoginButton onFilesLoaded={handleFilesLoaded} label="Continue session" />
+            </div>
           </div>
         )}
 
         {authError && (
-          <div
-            role="alert"
-            className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/50 dark:text-red-300"
-          >
-            {authError}
+          <div className="mx-auto max-w-6xl px-4 pt-5 sm:px-6">
+            <div
+              role="alert"
+              className="rounded-[14px] border border-[#B4532A]/40 bg-[#FDF3EE] p-4 text-sm text-[#8D3917] dark:border-[#B4532A]/50 dark:bg-[#2F1E17] dark:text-[#F4B497]"
+            >
+              {authError}
+            </div>
           </div>
         )}
 
         {!accessToken ? (
-          isRestoring ? (
-            <LoadingScreen
-              message="Restoring your session…"
-              submessage="Reconnecting to Google Drive"
-            />
-          ) : (
-            <section className="mx-auto max-w-md rounded-xl border border-slate-200 bg-white p-6 text-center shadow-sm sm:p-8 dark:border-slate-800 dark:bg-slate-900">
-              <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-slate-100">
-                <NotepadLogo className="h-8 w-8" />
-              </div>
-              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                Sign in to access your Drive library
-              </h2>
-              <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-                Uses only the restricted <code>drive.file</code> scope — no server,
-                no database, and only files you create or open via Google Picker.
-              </p>
-              <div className="mt-5 flex justify-center">
-                <LoginButton onFilesLoaded={handleFilesLoaded} />
-              </div>
-            </section>
-          )
+          <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6">
+            {isRestoring ? (
+              <LoadingScreen
+                message="Restoring your session…"
+                submessage="Reconnecting to Google Drive"
+              />
+            ) : (
+              <section className="mx-auto max-w-md rounded-[14px] border border-[#E6DEC8] bg-[#FDFBF7] p-7 text-center shadow-[0_14px_34px_-12px_rgba(43,33,24,0.18)] sm:p-9 dark:border-[#362D24] dark:bg-[#241E18] dark:shadow-[0_14px_34px_-12px_rgba(0,0,0,0.55)]">
+                <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-[14px] bg-[#EFE8DA] text-[#B4532A] dark:bg-[#312920]">
+                  <NotepadLogo className="h-8 w-8" />
+                </div>
+                <h2 className="font-serif text-xl font-semibold text-[#2B2118] dark:text-[#F3ECE2]">
+                  Your warm editorial bookshelf
+                </h2>
+                <p className="mt-2 text-xs leading-relaxed text-[#736355] dark:text-[#B3A496]">
+                  Connect with Google Drive (<code>drive.file</code> scope only) to read, highlight, and sync notes across devices.
+                </p>
+                <div className="mt-6 flex justify-center">
+                  <LoginButton onFilesLoaded={handleFilesLoaded} />
+                </div>
+              </section>
+            )}
+          </div>
         ) : (
           <>
             {route.name === 'settings' && (
-              <SettingsView
-                resolvedTheme={resolvedTheme}
-                onToggleTheme={toggleTheme}
-                onBackToLibrary={() =>
-                  navigate({ name: 'library', folderId: null })
-                }
-              />
-            )}
-
-            {route.name === 'library' && (
-              isLoadingFiles && ownedFiles.length === 0 ? (
-                <LoadingScreen
-                  message="Loading your Drive library…"
-                  submessage="Fetching folders and PDFs"
+              <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
+                <SettingsView
+                  resolvedTheme={resolvedTheme}
+                  onToggleTheme={toggleTheme}
+                  onBackToLibrary={() =>
+                    navigate({ name: 'library', folderId: null })
+                  }
                 />
+              </div>
+            )}
+
+            {route.name === 'library' &&
+              (isLoadingFiles && ownedFiles.length === 0 ? (
+                <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6">
+                  <LoadingScreen
+                    message="Loading your Drive library…"
+                    submessage="Fetching folders and PDFs"
+                  />
+                </div>
               ) : (
-                <div className="space-y-6">
-                  <OwnedLibraryView
-                    accessToken={accessToken}
-                    files={ownedFiles}
-                    readingStates={readingStates}
-                    activeFolderId={route.folderId}
-                    isLoading={isLoadingFiles}
-                    error={libraryError}
-                    onSelectFolder={(folderId) =>
-                      navigate({ name: 'library', folderId })
-                    }
-                    onRefresh={() => void handleRefreshOwned()}
-                    onUploaded={(file) =>
-                      setOwnedFiles((prev) => [
-                        file,
-                        ...prev.filter((f) => f.id !== file.id),
-                      ])
-                    }
-                    onOpenBook={handleOpenBook}
-                    onError={setLibraryError}
-                  />
-
-                  <SharedLibraryView
-                    accessToken={accessToken}
-                    sharedFiles={sharedFiles}
-                    readingStates={readingStates}
-                    onAddedShared={(file) => void handleAddSharedFile(file)}
-                    onRemoveShared={(fileId) => void handleRemoveSharedFile(fileId)}
-                    onOpenBook={handleOpenBook}
-                    onError={setLibraryError}
-                  />
-                </div>
-              )
-            )}
-
-            {route.name === 'reader' && (
-              <section
-                className={clsx(
-                  isFullscreen
-                    ? clsx(
-                        'fixed inset-0 z-50 flex flex-col bg-slate-100 dark:bg-slate-950',
-                        showFullscreenControls && 'gap-2 p-2 sm:p-3',
-                      )
-                    : 'space-y-3',
-                )}
-              >
-                {(!isFullscreen || showFullscreenControls) && (
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (isFullscreen) {
-                          void toggleFullscreen();
-                        }
-                        navigate({ name: 'library', folderId: null });
-                      }}
-                      className="hidden rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 sm:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                    >
-                      ← Library
-                    </button>
-                    <h2 className="min-w-0 truncate text-sm font-semibold text-slate-700 dark:text-slate-200">
-                      {activeFile ? activeFile.name : 'Loading PDF…'}
-                    </h2>
-                    {activeFile && activeReadingDisplay && (
-                      <span
-                        title="Reading progress and time spent on this PDF"
-                        className="shrink-0 rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 tabular-nums dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
-                      >
-                        {computeProgressPct(
-                          activeReadingDisplay.page,
-                          activeReadingDisplay.totalPages,
-                        )}
-                        % • {formatReadingDuration(activeReadingDisplay.totalReadingMs)}
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Desktop toolbar controls (mobile uses bottom-right Notepad FAB) */}
-                  <div className="hidden flex-wrap items-center gap-2 sm:flex">
-                    {activeFile && (
-                      <button
-                        type="button"
-                        onClick={() => void toggleFullscreen()}
-                        className={clsx(
-                          'rounded-md border px-2.5 py-1 text-xs font-medium transition-colors',
-                          isFullscreen
-                            ? 'border-slate-900 bg-slate-900 text-white hover:bg-slate-700 dark:border-blue-500 dark:bg-blue-600'
-                            : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700',
-                        )}
-                      >
-                        {isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-                      </button>
-                    )}
-
-                    {activeFile && isFullscreen && (
-                      <button
-                        type="button"
-                        onClick={() => setShowFullscreenPanel((prev) => !prev)}
-                        className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                      >
-                        {showFullscreenPanel
-                          ? 'Hide notes'
-                          : `Layers & Notes (${totalNotesCount})`}
-                      </button>
-                    )}
-
-                    {activeFile && (
-                      <button
-                        type="button"
-                        disabled={isSyncingLayers}
-                        onClick={() => void refreshActiveSidecars()}
-                        className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                      >
-                        {isSyncingLayers ? 'Syncing…' : 'Sync layers'}
-                      </button>
-                    )}
-
-                    {activePdfBytes && (
-                      <div className="inline-flex rounded-md border border-slate-300 bg-white text-xs dark:border-slate-700 dark:bg-slate-800">
-                        <button
-                          type="button"
-                          disabled={isExporting}
-                          onClick={() => void handleExport('all')}
-                          className="border-r border-slate-200 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-700"
-                        >
-                          Export all
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isExporting}
-                          onClick={() => void handleExport('mine')}
-                          className="border-r border-slate-200 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-700"
-                        >
-                          My layer
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isExporting}
-                          onClick={() => void handleExport('original')}
-                          className="px-2.5 py-1 font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-700"
-                        >
-                          Original
-                        </button>
-                      </div>
-                    )}
-
-                    <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5 text-xs dark:border-slate-700 dark:bg-slate-800">
-                      <button
-                        type="button"
-                        onClick={() => setReaderMode('page')}
-                        className={clsx(
-                          'rounded px-2.5 py-1 font-medium',
-                          readerMode === 'page'
-                            ? 'bg-slate-900 text-white dark:bg-blue-600'
-                            : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white',
-                        )}
-                      >
-                        Page view
-                      </button>
-                      <button
-                        type="button"
-                        disabled={Boolean(documentModel?.isScanned)}
-                        onClick={() => setReaderMode('reflow')}
-                        className={clsx(
-                          'rounded px-2.5 py-1 font-medium',
-                          readerMode === 'reflow'
-                            ? 'bg-slate-900 text-white dark:bg-blue-600'
-                            : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white',
-                          documentModel?.isScanned && 'cursor-not-allowed opacity-40',
-                        )}
-                      >
-                        Reflow view
-                      </button>
-                    </div>
-                  </div>
-                </div>
-                )}
-
-                {activeFile && accessCapability === 'view' && (
-                  <div
-                    role="status"
-                    className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200"
-                  >
-                    Read-only — ask the owner for edit access to annotate.
-                  </div>
-                )}
-
-                {openError && (
-                  <div
-                    role="alert"
-                    className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/50 dark:text-red-300"
-                  >
-                    {openError}
-                  </div>
-                )}
-
-                <div
-                  className={clsx(
-                    'grid grid-cols-1 gap-4',
-                    isFullscreen ? 'min-h-0 flex-1' : '',
-                    (!isFullscreen || showFullscreenPanel) &&
-                      'lg:grid-cols-[minmax(0,1fr)_320px]',
-                  )}
-                >
-                  <div className={clsx('min-w-0', isFullscreen && 'min-h-0 h-full')}>
-                    {readerMode === 'page' ? (
-                      <PageView
-                        pdfDoc={pdfDoc}
-                        documentModel={documentModel}
-                        layers={layers}
-                        currentUserId={user?.sub ?? null}
-                        authorHue={authorHue}
-                        canEdit={canEdit}
-                        isFullscreen={isFullscreen}
-                        showToolbar={!isFullscreen || showFullscreenControls}
-                        selectedAnnotationId={selectedAnnotationId}
-                        scrollToPageRequest={scrollToPageRequest}
-                        initialPage={
-                          restoredBookState?.fileId === activeFile?.id
-                            ? restoredBookState?.page
-                            : undefined
-                        }
-                        initialScale={
-                          restoredBookState?.fileId === activeFile?.id
-                            ? restoredBookState?.scale
-                            : undefined
-                        }
-                        onReadingStateChange={handleReadingProgressUpdate}
-                        onCreateAnnotation={handleCreateAnnotation}
-                        onSelectAnnotation={selectAnnotation}
-                        onToggleBookmark={handleToggleBookmark}
-                      />
-                    ) : (
-                      <ReflowView
-                        pdfDoc={pdfDoc}
-                        documentModel={documentModel}
-                        layers={layers}
-                        authorHue={authorHue}
-                        canEdit={canEdit}
-                        isFullscreen={isFullscreen}
-                        showToolbar={!isFullscreen || showFullscreenControls}
-                        initialPage={
-                          restoredBookState?.fileId === activeFile?.id
-                            ? restoredBookState?.page
-                            : undefined
-                        }
-                        onPageChange={(page, totalPages) =>
-                          handleReadingProgressUpdate({ page, totalPages })
-                        }
-                        onCreateAnnotation={handleCreateAnnotation}
-                        onStrandedChange={setStrandedAnnotationIds}
-                      />
-                    )}
-                  </div>
-
-                  {(!isFullscreen || showFullscreenPanel) && (
-                    <div
-                      className={clsx(
-                        isFullscreen
-                          ? 'hidden max-h-[38vh] overflow-y-auto sm:block lg:max-h-full'
-                          : 'hidden sm:block',
-                      )}
-                    >
-                      {layerPanelNode}
-                    </div>
-                  )}
-                </div>
-
-                {selectedItem && (
-                  <AnnotationInspector
-                    annotation={selectedItem.annotation}
-                    layer={selectedItem.layer}
-                    isOwn={selectedItem.layer.authorId === user?.sub}
-                    canEdit={canEdit}
-                    onUpdateColor={handleUpdateColor}
-                    onUpdateComment={handleUpdateComment}
-                    onDelete={handleDeleteAnnotation}
-                    onClose={() => selectAnnotation(null)}
-                  />
-                )}
-
-                {showMobileNotesDrawer && (
-                  <div
-                    role="dialog"
-                    aria-modal="true"
-                    aria-label="Layers and Notes"
-                    className="fixed inset-0 z-[55] flex flex-col justify-end sm:hidden"
-                  >
-                    <div
-                      className="fixed inset-0 bg-slate-950/50"
-                      onClick={() => setShowMobileNotesDrawer(false)}
-                    />
-                    <div className="relative z-10 max-h-[80vh] overflow-y-auto rounded-t-2xl border-t border-slate-200 bg-slate-50 p-3 shadow-2xl dark:border-slate-800 dark:bg-slate-950">
-                      <div className="mb-2 flex items-center justify-between px-1">
-                        <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                          Layers & Notes
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setShowMobileNotesDrawer(false)}
-                          className="rounded border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 dark:border-slate-700 dark:text-slate-200"
-                        >
-                          Close
-                        </button>
-                      </div>
-                      {layerPanelNode}
-                    </div>
-                  </div>
-                )}
-              </section>
-            )}
-
-            <MobileFabMenu
-              hasActiveBook={route.name === 'reader' && Boolean(activeFile)}
-              readerMode={readerMode}
-              reflowDisabled={Boolean(documentModel?.isScanned)}
-              isFullscreen={isFullscreen}
-              showFullscreenControls={showFullscreenControls}
-              isSyncingLayers={isSyncingLayers}
-              isExporting={isExporting}
-              notesCount={totalNotesCount}
-              resolvedTheme={resolvedTheme}
-              onOpenLibrary={() => {
-                if (isFullscreen) {
-                  void toggleFullscreen();
-                }
-                navigate({ name: 'library', folderId: null });
-              }}
-              onOpenSettings={() => {
-                if (isFullscreen) {
-                  void toggleFullscreen();
-                }
-                navigate({ name: 'settings' });
-              }}
-              onToggleReaderMode={setReaderMode}
-              onToggleFullscreen={() => void toggleFullscreen()}
-              onToggleFullscreenControls={() => setShowFullscreenControls((prev) => !prev)}
-              onToggleNotes={() => {
-                if (isFullscreen && window.innerWidth >= 640) {
-                  setShowFullscreenPanel((prev) => !prev);
-                  return;
-                }
-                setShowMobileNotesDrawer((prev) => !prev);
-              }}
-              onToggleTheme={toggleTheme}
-              onSyncLayers={() => void refreshActiveSidecars()}
-              onExport={(mode) => void handleExport(mode)}
-            />
+                <EditorialLibraryView
+                  accessToken={accessToken}
+                  activeTab={libraryTab}
+                  ownedFiles={ownedFiles}
+                  sharedFiles={sharedFiles}
+                  readingStates={readingStates}
+                  activeFolderId={route.folderId}
+                  searchQuery={librarySearchQuery}
+                  isLoading={isLoadingFiles}
+                  isUploading={isUploadingPdf}
+                  error={libraryError}
+                  onSelectTab={setLibraryTab}
+                  onSelectFolder={(folderId) =>
+                    navigate({ name: 'library', folderId })
+                  }
+                  onRefresh={() => void handleRefreshOwned()}
+                  onUploaded={(file) =>
+                    setOwnedFiles((prev) => [
+                      file,
+                      ...prev.filter((f) => f.id !== file.id),
+                    ])
+                  }
+                  onUploadFiles={(files) => void handleUploadPdfFiles(files)}
+                  onAddedShared={(file) => void handleAddSharedFile(file)}
+                  onRemoveShared={(fileId) => void handleRemoveSharedFile(fileId)}
+                  onOpenBook={handleOpenBook}
+                  onError={setLibraryError}
+                />
+              ))}
           </>
         )}
-        </main>
-      </div>
+      </main>
+
+      {accessToken && (
+        <MobileFabMenu
+          hasActiveBook={false}
+          readerMode={readerMode}
+          reflowDisabled={Boolean(documentModel?.isScanned)}
+          isFullscreen={isFullscreen}
+          isSyncingLayers={isSyncingLayers}
+          isExporting={isExporting}
+          notesCount={0}
+          resolvedTheme={resolvedTheme}
+          onOpenLibrary={() => navigate({ name: 'library', folderId: null })}
+          onOpenSettings={() => navigate({ name: 'settings' })}
+          onToggleReaderMode={setReaderMode}
+          onToggleFullscreen={() => void toggleFullscreen()}
+          onToggleNotes={() => undefined}
+          onToggleTheme={toggleTheme}
+          onSyncLayers={() => void refreshActiveSidecars()}
+          onExport={(mode) => void handleExport(mode)}
+        />
+      )}
     </div>
   );
 }

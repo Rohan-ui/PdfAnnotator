@@ -1,10 +1,12 @@
 import {
   useCallback,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type Ref,
 } from 'react';
 import type { PDFDocumentProxy, PDFPageProxy, PageViewport } from 'pdfjs-dist';
 import clsx from 'clsx';
@@ -30,6 +32,16 @@ import {
   type PdfOutlineItem,
 } from './pdfLinks';
 
+export interface PageViewHandle {
+  jumpToPage: (pageNumber: number) => void;
+  zoomIn: () => void;
+  zoomOut: () => void;
+  setZoomPct: (pct: number) => void;
+  fitToWidth: () => void;
+  centerHorizontally: () => void;
+  openNoteIfSelected: () => boolean;
+}
+
 interface PageViewProps {
   pdfDoc: PDFDocumentProxy | null;
   documentModel: DocumentModel | null;
@@ -38,9 +50,13 @@ interface PageViewProps {
   authorHue: number;
   canEdit: boolean;
   isFullscreen?: boolean;
+  focusMode?: boolean;
   showToolbar?: boolean;
+  openNoteNonce?: number;
+  readerRef?: Ref<PageViewHandle>;
   selectedAnnotationId: string | null;
   scrollToPageRequest: { page: number; nonce: number } | null;
+  searchHighlight?: { page: number; rects: Rect[]; nonce: number } | null;
   initialPage?: number;
   initialScale?: number;
   onReadingStateChange?: (state: {
@@ -48,14 +64,31 @@ interface PageViewProps {
     totalPages: number;
     scale: number;
   }) => void;
+  onOutlineLoaded?: (items: PdfOutlineItem[]) => void;
   onCreateAnnotation: (annotation: Annotation) => void;
   onSelectAnnotation: (id: string | null) => void;
   onToggleBookmark: (page: number) => void;
 }
 
-const MIN_SCALE = 0.25;
-const MAX_SCALE = 6.0;
+export const PAGE_MIN_SCALE = 0.25;
+export const PAGE_MAX_SCALE = 6.0;
+const MIN_SCALE = PAGE_MIN_SCALE;
+const MAX_SCALE = PAGE_MAX_SCALE;
 const SCALE_STEP = 0.25;
+
+function computeFitWidthScale(
+  container: HTMLElement,
+  pageWidth: number,
+): number {
+  const style = window.getComputedStyle(container);
+  const padX =
+    (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+  // Subtract container padding + gutter and floor to 0.01 so fitted width never overflows sideways.
+  const availableWidth = Math.max(120, container.clientWidth - padX - 8);
+  const raw = availableWidth / Math.max(1, pageWidth);
+  const floored = Math.floor(raw * 100) / 100;
+  return Math.min(MAX_SCALE, Math.max(MIN_SCALE, floored));
+}
 
 export function PageView({
   pdfDoc,
@@ -65,12 +98,17 @@ export function PageView({
   authorHue,
   canEdit,
   isFullscreen = false,
+  focusMode = false,
   showToolbar = true,
+  openNoteNonce = 0,
+  readerRef,
   selectedAnnotationId,
   scrollToPageRequest,
+  searchHighlight = null,
   initialPage,
   initialScale,
   onReadingStateChange,
+  onOutlineLoaded,
   onCreateAnnotation,
   onSelectAnnotation,
   onToggleBookmark,
@@ -87,6 +125,7 @@ export function PageView({
   const pendingInitialScrollPageRef = useRef<number | null>(null);
   const userScrolledRef = useRef(false);
   const visiblePageRef = useRef(1);
+  const scaleRef = useRef(1.1);
 
   const setScrollContainerRef = useCallback((el: HTMLDivElement | null) => {
     scrollContainerRef.current = el;
@@ -107,6 +146,9 @@ export function PageView({
   const [pendingAnchor, setPendingAnchor] = useState<PendingSelectionAnchor | null>(
     null,
   );
+  const [internalOpenNoteNonce, setInternalOpenNoteNonce] = useState(0);
+  const effectiveOpenNoteNonce = openNoteNonce + internalOpenNoteNonce;
+
   const [selectedColor, setSelectedColor] = useState<string>(
     HIGHLIGHT_PALETTE[0].hex,
   );
@@ -117,6 +159,7 @@ export function PageView({
   }, [visiblePage]);
 
   useEffect(() => {
+    scaleRef.current = scale;
     if (!isEditingZoom) {
       setZoomInput(String(Math.round(scale * 100)));
     }
@@ -198,6 +241,7 @@ export function PageView({
   useEffect(() => {
     if (!pdfDoc) {
       setOutline([]);
+      onOutlineLoaded?.([]);
       setIsOutlineOpen(false);
       return;
     }
@@ -210,12 +254,13 @@ export function PageView({
     void loadPdfOutline(pdfDoc).then((items) => {
       if (!cancelled) {
         setOutline(items);
+        onOutlineLoaded?.(items);
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [pdfDoc]);
+  }, [onOutlineLoaded, pdfDoc]);
 
   const effectivePageMetrics = useMemo<PageMetrics[]>(() => {
     if (documentModel?.pageMetrics.length) {
@@ -233,15 +278,18 @@ export function PageView({
 
   const fitToWidth = useCallback(() => {
     const container = scrollContainerRef.current;
-    const firstPage = effectivePageMetrics[0];
-    if (!container || !firstPage) {
+    const activeMetrics =
+      effectivePageMetrics[visiblePageRef.current - 1] ?? effectivePageMetrics[0];
+    if (!container || !activeMetrics) {
       return;
     }
-    const availableWidth = Math.max(260, container.clientWidth - 24);
-    const nextScale = Number(
-      Math.min(MAX_SCALE, Math.max(MIN_SCALE, availableWidth / firstPage.width)).toFixed(2),
-    );
+    const nextScale = computeFitWidthScale(container, activeMetrics.width);
     zoomToScale(nextScale);
+    requestAnimationFrame(() => {
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollLeft = 0;
+      }
+    });
   }, [effectivePageMetrics, zoomToScale]);
 
   const centerPdfHorizontally = useCallback(() => {
@@ -286,11 +334,11 @@ export function PageView({
     let targetScale = 1.1;
     if (hasSavedScale) {
       targetScale = Number(initialScale.toFixed(2));
-    } else if (container && firstPage && container.clientWidth < firstPage.width + 32) {
-      const availableWidth = Math.max(260, container.clientWidth - 24);
-      targetScale = Number(
-        Math.min(MAX_SCALE, Math.max(MIN_SCALE, availableWidth / firstPage.width)).toFixed(2),
-      );
+    } else if (container && firstPage) {
+      const fitScale = computeFitWidthScale(container, firstPage.width);
+      if (fitScale < 1.1) {
+        targetScale = fitScale;
+      }
     }
     setScale(targetScale);
 
@@ -452,6 +500,43 @@ export function PageView({
     setVisiblePage(scrollToPageRequest.page);
   }, [scrollToPageRequest]);
 
+  useEffect(() => {
+    if (!searchHighlight) {
+      return;
+    }
+    userScrolledRef.current = true;
+    const container = scrollContainerRef.current;
+    const pageEl = pageRefs.current.get(searchHighlight.page);
+    if (!container || !pageEl) {
+      return;
+    }
+    const firstRect = searchHighlight.rects[0];
+    if (firstRect) {
+      const containerRect = container.getBoundingClientRect();
+      const pageRect = pageEl.getBoundingClientRect();
+      const matchTopInScroll =
+        container.scrollTop +
+        (pageRect.top - containerRect.top) +
+        firstRect.y * scaleRef.current;
+      container.scrollTo({
+        top: Math.max(0, matchTopInScroll - container.clientHeight * 0.35),
+        behavior:
+          Math.abs(searchHighlight.page - visiblePageRef.current) > 3
+            ? 'auto'
+            : 'smooth',
+      });
+    } else {
+      pageEl.scrollIntoView({
+        behavior:
+          Math.abs(searchHighlight.page - visiblePageRef.current) > 3
+            ? 'auto'
+            : 'smooth',
+        block: 'start',
+      });
+    }
+    setVisiblePage(searchHighlight.page);
+  }, [searchHighlight]);
+
   const resolveCurrentSelection = useCallback((): PendingSelectionAnchor | null => {
     if (!documentModel || !canEdit) {
       return null;
@@ -597,6 +682,40 @@ export function PageView({
     [canEdit, clearPendingSelection, onCreateAnnotation, pendingAnchor, resolveCurrentSelection],
   );
 
+  useImperativeHandle(
+    readerRef,
+    () => ({
+      jumpToPage,
+      zoomIn: () => zoomToScale(scale + SCALE_STEP),
+      zoomOut: () => zoomToScale(scale - SCALE_STEP),
+      setZoomPct: (pct: number) => {
+        if (Number.isFinite(pct) && pct > 0) {
+          zoomToScale(pct / 100);
+        }
+      },
+      fitToWidth,
+      centerHorizontally: centerPdfHorizontally,
+      openNoteIfSelected: () => {
+        const resolved = resolveCurrentSelection() ?? pendingAnchor;
+        if (!resolved) {
+          return false;
+        }
+        setPendingAnchor(resolved);
+        setInternalOpenNoteNonce((n) => n + 1);
+        return true;
+      },
+    }),
+    [
+      centerPdfHorizontally,
+      fitToWidth,
+      jumpToPage,
+      pendingAnchor,
+      resolveCurrentSelection,
+      scale,
+      zoomToScale,
+    ],
+  );
+
   const isCurrentPageBookmarked = useMemo(() => {
     const ownLayer = layers.find((layer) => layer.authorId === currentUserId);
     return Boolean(ownLayer?.bookmarks.some((b) => b.page === visiblePage));
@@ -604,13 +723,20 @@ export function PageView({
 
   if (!pdfDoc) {
     return (
-      <section className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-        <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-          Page View
-        </h2>
-        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-          Open a PDF from the Library drawer to read and annotate.
-        </p>
+      <section
+        className={clsx(
+          'p-6 text-center',
+          focusMode
+            ? 'flex h-full items-center justify-center bg-[#0F1216] text-[#A9B1BD]'
+            : 'rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900',
+        )}
+      >
+        <div>
+          <h2 className="text-sm font-semibold text-[#E6E9EE]">Page View</h2>
+          <p className="mt-1 text-xs text-[#A9B1BD]">
+            Open a PDF from Library to read and annotate.
+          </p>
+        </div>
       </section>
     );
   }
@@ -618,10 +744,12 @@ export function PageView({
   return (
     <section
       className={clsx(
-        'relative bg-white dark:bg-slate-900',
-        isFullscreen
-          ? 'flex h-full min-h-0 flex-col'
-          : 'rounded-lg border border-slate-200 shadow-sm dark:border-slate-800',
+        'relative',
+        focusMode
+          ? 'flex h-full min-h-0 flex-col bg-[#0F1216]'
+          : isFullscreen
+            ? 'flex h-full min-h-0 flex-col bg-white dark:bg-slate-900'
+            : 'rounded-lg border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900',
       )}
     >
       <div
@@ -828,13 +956,18 @@ export function PageView({
       <div
         ref={setScrollContainerRef}
         className={clsx(
-          'overflow-auto bg-slate-100 p-2 sm:p-4 dark:bg-slate-950',
-          isFullscreen ? 'min-h-0 flex-1' : 'max-h-[75vh]',
+          'overflow-auto',
+          focusMode
+            ? 'min-h-0 flex-1 bg-[#0F1216] px-2 py-5 sm:px-4 sm:py-6'
+            : clsx(
+                'bg-slate-100 p-2 sm:p-4 dark:bg-slate-950',
+                isFullscreen ? 'min-h-0 flex-1' : 'max-h-[75vh]',
+              ),
         )}
       >
         <div
           ref={pagesWrapperRef}
-          className="flex w-max min-w-full flex-col items-center gap-4"
+          className="flex w-max min-w-full flex-col items-center gap-6"
         >
           {effectivePageMetrics.map((metrics) => (
             <ScrollablePdfPage
@@ -846,6 +979,11 @@ export function PageView({
               layers={layers}
               selectedAnnotationId={selectedAnnotationId}
               pendingAnchor={pendingAnchor}
+              searchHighlightRects={
+                searchHighlight && searchHighlight.page === metrics.page
+                  ? searchHighlight.rects
+                  : undefined
+              }
               onSelectAnnotation={onSelectAnnotation}
               onRestoreSelection={restoreLastSelection}
               onClearPendingSelection={clearPendingSelection}
@@ -867,6 +1005,7 @@ export function PageView({
           pendingAnchor={pendingAnchor}
           authorHue={authorHue}
           selectedColor={selectedColor}
+          openNoteNonce={effectiveOpenNoteNonce}
           onColorChange={setSelectedColor}
           onHighlight={(colorHex) => commitAnnotation('highlight', colorHex)}
           onCommentSubmit={(comment, colorHex) =>
@@ -887,6 +1026,7 @@ interface ScrollablePdfPageProps {
   layers: CollaboratorLayer[];
   selectedAnnotationId: string | null;
   pendingAnchor: PendingSelectionAnchor | null;
+  searchHighlightRects?: Rect[];
   onSelectAnnotation: (id: string | null) => void;
   onRestoreSelection: () => void;
   onClearPendingSelection: () => void;
@@ -915,6 +1055,7 @@ function ScrollablePdfPage({
   layers,
   selectedAnnotationId,
   pendingAnchor,
+  searchHighlightRects,
   onSelectAnnotation,
   onRestoreSelection,
   onClearPendingSelection,
@@ -1176,7 +1317,7 @@ function ScrollablePdfPage({
         }
       }}
       className={clsx(
-        'relative shrink-0 bg-white shadow',
+        'relative shrink-0 bg-white shadow-[0_20px_56px_rgba(0,0,0,0.55)]',
         hoveredLinkId &&
           'cursor-pointer [&_.textLayer]:!cursor-pointer [&_.textLayer_:is(span,br)]:!cursor-pointer',
       )}
@@ -1188,6 +1329,7 @@ function ScrollablePdfPage({
         scale={scale}
         selectedAnnotationId={selectedAnnotationId}
         pendingAnchor={pendingAnchor}
+        searchHighlightRects={searchHighlightRects}
         onSelectAnnotation={onSelectAnnotation}
       />
       <TextLayer page={pageProxy} viewport={viewport} pageNumber={metrics.page} />
@@ -1195,7 +1337,7 @@ function ScrollablePdfPage({
   );
 }
 
-function OutlineTree({
+export function OutlineTree({
   items,
   depth = 0,
   onSelect,
@@ -1205,13 +1347,13 @@ function OutlineTree({
   onSelect: (item: PdfOutlineItem) => Promise<void> | void;
 }) {
   return (
-    <ul className={clsx('space-y-0.5', depth > 0 && 'ml-3 border-l border-slate-200 pl-2 dark:border-slate-800')}>
+    <ul className={clsx('space-y-0.5', depth > 0 && 'ml-3 border-l border-[#232831] pl-2')}>
       {items.map((item, idx) => (
         <li key={`${item.title}-${idx}`}>
           <button
             type="button"
             onClick={() => void onSelect(item)}
-            className="w-full truncate rounded px-2 py-1 text-left text-xs text-slate-700 hover:bg-blue-50 hover:text-blue-700 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-blue-300"
+            className="w-full truncate rounded-lg px-2 py-1.5 text-left text-xs text-[#E6E9EE] transition-colors hover:bg-white/5 hover:text-[#3B82F6]"
           >
             {item.title}
           </button>

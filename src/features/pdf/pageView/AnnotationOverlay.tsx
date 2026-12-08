@@ -1,5 +1,6 @@
 import clsx from 'clsx';
 import { getInitials, hexToRgba, hueToHsla, hueToSolidColor } from '../../../lib/hash';
+import type { Rect } from '../../../types/annotation';
 import type { CollaboratorLayer } from '../../../types/collaborator';
 import type { PendingSelectionAnchor } from '../../annotations/SelectionActionBar';
 
@@ -9,6 +10,7 @@ interface AnnotationOverlayProps {
   scale: number;
   selectedAnnotationId: string | null;
   pendingAnchor?: PendingSelectionAnchor | null;
+  searchHighlightRects?: Rect[];
   onSelectAnnotation: (id: string | null) => void;
 }
 
@@ -18,6 +20,7 @@ export function AnnotationOverlay({
   scale,
   selectedAnnotationId,
   pendingAnchor = null,
+  searchHighlightRects = [],
   onSelectAnnotation,
 }: AnnotationOverlayProps) {
   const visiblePageAnnotations = layers
@@ -76,6 +79,19 @@ export function AnnotationOverlay({
               height: `${rect.h * scale}px`,
             }}
             className="absolute rounded-[3px] bg-blue-500/20 ring-1 ring-blue-500/75"
+          />
+        ))}
+
+        {searchHighlightRects.map((rect, idx) => (
+          <div
+            key={`search-${idx}`}
+            style={{
+              left: `${rect.x * scale}px`,
+              top: `${rect.y * scale}px`,
+              width: `${rect.w * scale}px`,
+              height: `${rect.h * scale}px`,
+            }}
+            className="absolute rounded-[3px] bg-amber-400/45 ring-2 ring-amber-500"
           />
         ))}
       </div>

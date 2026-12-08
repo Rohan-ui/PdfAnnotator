@@ -21,38 +21,38 @@ export function SettingsView({
   return (
     <section className="mx-auto max-w-2xl space-y-5">
       <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              Settings
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Customize appearance and floating quick-menu button
-            </p>
-          </div>
+        <div>
+          <h2 className="font-serif text-xl font-semibold text-[#2B2118] dark:text-[#F3ECE2]">
+            Settings
+          </h2>
+          <p className="text-xs text-[#736355] dark:text-[#B3A496]">
+            Customize appearance and quick-menu preferences
+          </p>
+        </div>
         <button
           type="button"
           onClick={onBackToLibrary}
-          className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+          className="rounded-full border border-[#D9CEBC] bg-[#FDFBF7] px-3.5 py-1.5 text-xs font-medium text-[#2B2118] hover:bg-[#EAE2D3] dark:border-[#3A3026] dark:bg-[#241E18] dark:text-[#F3ECE2] dark:hover:bg-[#312920]"
         >
           Back to Library
         </button>
       </div>
 
       {/* Appearance */}
-      <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+      <div className="rounded-[14px] border border-[#E6DEC8] bg-[#FDFBF7] p-4 dark:border-[#362D24] dark:bg-[#241E18]">
         <div className="flex items-center justify-between gap-4">
           <div>
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            <h3 className="text-sm font-semibold text-[#2B2118] dark:text-[#F3ECE2]">
               Color Theme
             </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-[#736355] dark:text-[#B3A496]">
               Currently using {resolvedTheme === 'dark' ? 'Dark' : 'Light'} mode
             </p>
           </div>
           <button
             type="button"
             onClick={onToggleTheme}
-            className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700 dark:bg-blue-600 dark:hover:bg-blue-500"
+            className="rounded-full bg-[#2B2118] px-4 py-1.5 text-xs font-medium text-[#F6F1E8] hover:bg-[#3F3124] dark:bg-[#F3ECE2] dark:text-[#1A1612] dark:hover:bg-[#E2D8C8]"
           >
             Switch to {resolvedTheme === 'dark' ? 'Light' : 'Dark'}
           </button>
@@ -60,20 +60,20 @@ export function SettingsView({
       </div>
 
       {/* Floating Quick-Menu Button */}
-      <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
+      <div className="rounded-[14px] border border-[#E6DEC8] bg-[#FDFBF7] p-4 dark:border-[#362D24] dark:bg-[#241E18]">
+        <div className="flex items-center justify-between gap-3 border-b border-[#E6DEC8] pb-3 dark:border-[#362D24]">
           <div>
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            <h3 className="text-sm font-semibold text-[#2B2118] dark:text-[#F3ECE2]">
               Floating Notepad Button
             </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Adjust size and opacity of the bottom-right Notepad button (mobile & desktop)
+            <p className="text-xs text-[#736355] dark:text-[#B3A496]">
+              Adjust size and opacity preferences
             </p>
           </div>
           <button
             type="button"
             onClick={resetSettings}
-            className="rounded border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+            className="rounded-full border border-[#D9CEBC] px-3 py-1 text-xs font-medium text-[#5C4D40] hover:bg-[#EAE2D3] dark:border-[#3A3026] dark:text-[#C9BBAE] dark:hover:bg-[#312920]"
           >
             Reset
           </button>
@@ -97,16 +97,16 @@ export function SettingsView({
                 step={2}
                 value={fabSizePx}
                 onChange={(e) => setFabSizePx(Number(e.target.value))}
-                className="w-full accent-slate-900 dark:accent-blue-500"
+                className="w-full accent-[#B4532A]"
               />
             </label>
 
             <label className="block space-y-1.5 text-xs">
               <div className="flex items-center justify-between">
-                <span className="font-medium text-slate-700 dark:text-slate-200">
+                <span className="font-medium text-[#2B2118] dark:text-[#F3ECE2]">
                   Button opacity
                 </span>
-                <span className="tabular-nums text-slate-500 dark:text-slate-400">
+                <span className="tabular-nums text-[#736355] dark:text-[#B3A496]">
                   {Math.round(fabOpacity * 100)}%
                 </span>
               </div>
@@ -117,13 +117,13 @@ export function SettingsView({
                 step={0.05}
                 value={fabOpacity}
                 onChange={(e) => setFabOpacity(Number(e.target.value))}
-                className="w-full accent-slate-900 dark:accent-blue-500"
+                className="w-full accent-[#B4532A]"
               />
             </label>
           </div>
 
-          <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950">
-            <span className="mb-2 text-[10px] font-medium uppercase tracking-wide text-slate-400">
+          <div className="flex flex-col items-center justify-center rounded-[12px] border border-dashed border-[#D9CEBC] bg-[#F6F1E8] p-4 dark:border-[#362D24] dark:bg-[#1A1612]">
+            <span className="mb-2 text-[10px] font-medium uppercase tracking-wide text-[#736355] dark:text-[#B3A496]">
               Preview
             </span>
             <div
@@ -132,7 +132,7 @@ export function SettingsView({
                 height: `${fabSizePx}px`,
                 opacity: fabOpacity,
               }}
-              className="flex items-center justify-center rounded-full bg-slate-900 text-white shadow-lg ring-2 ring-white/80 dark:bg-blue-600 dark:ring-slate-900"
+              className="flex items-center justify-center rounded-full bg-[#B4532A] text-white shadow-lg ring-2 ring-white/80 dark:ring-[#1A1612]"
             >
               <div style={{ width: `${iconSizePx}px`, height: `${iconSizePx}px` }}>
                 <NotepadLogo className="h-full w-full" />

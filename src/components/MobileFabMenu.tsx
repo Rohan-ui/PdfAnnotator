@@ -10,6 +10,7 @@ interface MobileFabMenuProps {
   reflowDisabled: boolean;
   isFullscreen: boolean;
   showFullscreenControls?: boolean;
+  leftSidebarOpen?: boolean;
   isSyncingLayers: boolean;
   isExporting: boolean;
   notesCount: number;
@@ -19,6 +20,8 @@ interface MobileFabMenuProps {
   onToggleReaderMode: (mode: 'page' | 'reflow') => void;
   onToggleFullscreen: () => void;
   onToggleFullscreenControls?: () => void;
+  onToggleLeftSidebar?: () => void;
+  onOpenLeftDrawer?: (drawer: 'toc' | 'bookmarks' | 'search') => void;
   onToggleNotes: () => void;
   onToggleTheme: () => void;
   onSyncLayers: () => void;
@@ -31,6 +34,7 @@ export function MobileFabMenu({
   reflowDisabled,
   isFullscreen,
   showFullscreenControls = false,
+  leftSidebarOpen = true,
   isSyncingLayers,
   isExporting,
   notesCount,
@@ -40,6 +44,8 @@ export function MobileFabMenu({
   onToggleReaderMode,
   onToggleFullscreen,
   onToggleFullscreenControls,
+  onToggleLeftSidebar,
+  onOpenLeftDrawer,
   onToggleNotes,
   onToggleTheme,
   onSyncLayers,
@@ -133,6 +139,48 @@ export function MobileFabMenu({
                       </span>
                       <span aria-hidden="true">🎛️</span>
                     </button>
+                  )}
+
+                  {onToggleLeftSidebar && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => runAction(onToggleLeftSidebar)}
+                      className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left font-medium text-slate-800 hover:bg-slate-100 dark:text-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <span>
+                        {leftSidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
+                      </span>
+                      <span aria-hidden="true">◧</span>
+                    </button>
+                  )}
+
+                  {onOpenLeftDrawer && (
+                    <div className="grid grid-cols-3 gap-1 px-1 py-0.5">
+                      <button
+                        type="button"
+                        onClick={() => runAction(() => onOpenLeftDrawer('toc'))}
+                        className="rounded bg-slate-100 px-1.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                      >
+                        Contents
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => runAction(() => onOpenLeftDrawer('search'))}
+                        className="rounded bg-slate-100 px-1.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                      >
+                        Search
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          runAction(() => onOpenLeftDrawer('bookmarks'))
+                        }
+                        className="rounded bg-slate-100 px-1.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                      >
+                        Marks
+                      </button>
+                    </div>
                   )}
 
                   <button

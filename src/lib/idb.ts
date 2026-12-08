@@ -145,6 +145,11 @@ export async function getCachedSidecarsForPdf(
   return db.getAllFromIndex('sidecars', 'by-pdf', pdfFileId);
 }
 
+export async function listAllCachedSidecars(): Promise<CachedSidecarRecord[]> {
+  const db = await getDb();
+  return db.getAll('sidecars');
+}
+
 export async function putCachedSidecar(
   record: Omit<CachedSidecarRecord, 'cacheKey'>,
 ): Promise<void> {

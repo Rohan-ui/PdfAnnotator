@@ -66,14 +66,14 @@ export function LoginButton({ onFilesLoaded, label }: LoginButtonProps) {
     return (
       <div className="flex items-center gap-2">
         {user && (
-          <span className="hidden max-w-[180px] truncate text-xs text-slate-600 sm:inline dark:text-slate-300">
+          <span className="hidden max-w-[160px] truncate text-xs text-[#736355] xl:inline dark:text-[#B3A496]">
             {user.email}
           </span>
         )}
         <button
           type="button"
           onClick={handleLogout}
-          className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 sm:text-sm dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+          className="rounded-full border border-[#D9CEBC] bg-white px-3.5 py-1.5 text-xs font-medium text-[#2B2118] transition-colors hover:bg-[#EFE8DA] dark:border-[#3A3026] dark:bg-[#241E18] dark:text-[#F3ECE2] dark:hover:bg-[#312920]"
         >
           Sign out
         </button>
@@ -85,7 +85,7 @@ export function LoginButton({ onFilesLoaded, label }: LoginButtonProps) {
   const buttonLabel = isVerifying
     ? 'Connecting to Drive…'
     : sessionExpired
-      ? 'Session expired — click to continue'
+      ? 'Continue session'
       : label ?? 'Sign in with Google Drive';
 
   return (
@@ -94,12 +94,12 @@ export function LoginButton({ onFilesLoaded, label }: LoginButtonProps) {
       disabled={isMissingClientId || isVerifying}
       onClick={() => login()}
       className={clsx(
-        'rounded-md px-4 py-2 text-xs font-medium text-white shadow-sm transition-colors sm:text-sm',
+        'rounded-full px-4 py-2 text-xs font-medium text-[#F6F1E8] transition-colors sm:text-sm',
         isMissingClientId || isVerifying
-          ? 'cursor-not-allowed bg-slate-400'
+          ? 'cursor-not-allowed bg-[#A99D8E]'
           : sessionExpired
-            ? 'bg-amber-600 hover:bg-amber-700'
-            : 'bg-blue-600 hover:bg-blue-700',
+            ? 'bg-[#B4532A] hover:bg-[#994320]'
+            : 'bg-[#2B2118] hover:bg-[#3F3124] dark:bg-[#F3ECE2] dark:text-[#1A1612] dark:hover:bg-[#E2D8C8]',
       )}
     >
       {buttonLabel}
