@@ -6,6 +6,7 @@ import { DictionaryCard } from '../dictionary/DictionaryCard';
 import { lookupWord } from '../dictionary/dictionaryService';
 import { getSelectionBarPermissions } from '../dictionary/lemmatizer';
 import type { DictionaryLookupResult } from '../dictionary/types';
+import { getPendingAnchorKey } from './selectionUtils';
 
 export interface PendingSelectionAnchor {
   textAnchor: TextAnchor;
@@ -45,6 +46,8 @@ export function SelectionActionBar({
   const [dictionaryError, setDictionaryError] = useState<string | null>(null);
   const lookupNonceRef = useRef(0);
 
+  const anchorKey = getPendingAnchorKey(pendingAnchor);
+
   useEffect(() => {
     if (openNoteNonce > 0 && pendingAnchor && canEdit) {
       setIsCommenting(true);
@@ -57,7 +60,7 @@ export function SelectionActionBar({
     setDictionaryLoading(false);
     setDictionaryResult(null);
     setDictionaryError(null);
-  }, [pendingAnchor]);
+  }, [anchorKey]);
 
   if (!pendingAnchor) {
     return null;
@@ -146,11 +149,13 @@ export function SelectionActionBar({
     return (
       <>
         <div
+          data-selection-ui="true"
           className="fixed inset-0 z-[64] bg-slate-950/35 backdrop-blur-[1px]"
           onClick={() => setIsCommenting(false)}
           aria-hidden="true"
         />
         <div
+          data-selection-ui="true"
           role="dialog"
           aria-modal="true"
           aria-label="Add note to selection"
@@ -253,7 +258,10 @@ export function SelectionActionBar({
   }
 
   return (
-    <div className="pointer-events-auto fixed bottom-5 left-1/2 z-40 flex w-fit max-w-[calc(100%-2rem)] -translate-x-1/2 flex-col items-center">
+    <div
+      data-selection-ui="true"
+      className="pointer-events-auto fixed bottom-5 left-1/2 z-40 flex w-fit max-w-[calc(100%-2rem)] -translate-x-1/2 flex-col items-center"
+    >
       {dictionaryOpen && lookupTarget && (
         <DictionaryCard
           word={lookupTarget}

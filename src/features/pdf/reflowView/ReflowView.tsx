@@ -19,6 +19,7 @@ import {
   type PendingSelectionAnchor,
 } from '../../annotations/SelectionActionBar';
 import { useSelectionCapture } from '../../annotations/useSelectionCapture';
+import { isSamePendingAnchor } from '../../annotations/selectionUtils';
 import { buildReflowDomMap, reflowRangeToDocOffsets, type ReflowDomMap } from '../anchors/reflowMap';
 import {
   createAnchorFromOffsets,
@@ -349,7 +350,9 @@ export function ReflowView({
       if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
         lastSelectionRangeRef.current = sel.getRangeAt(0).cloneRange();
       }
-      setPendingAnchor(resolved);
+      setPendingAnchor((prev) =>
+        isSamePendingAnchor(prev, resolved) ? prev : resolved,
+      );
     }
   }, [resolveCurrentSelection]);
 
@@ -382,7 +385,9 @@ export function ReflowView({
         if (!resolved) {
           return false;
         }
-        setPendingAnchor(resolved);
+        setPendingAnchor((prev) =>
+        isSamePendingAnchor(prev, resolved) ? prev : resolved,
+      );
         setOpenNoteNonce((n) => n + 1);
         return true;
       },
