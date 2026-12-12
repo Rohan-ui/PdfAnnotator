@@ -58,3 +58,4 @@ test('isSelectionUiEventTarget detects events inside selection UI safely', () =>
     true,
   );
 });
+

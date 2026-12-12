@@ -37,3 +37,4 @@ export function isSelectionUiEventTarget(target: unknown): boolean {
   }
   return Boolean(maybeElement.closest('[data-selection-ui]'));
 }
+
