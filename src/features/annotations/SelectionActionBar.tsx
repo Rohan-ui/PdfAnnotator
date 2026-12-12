@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import clsx from 'clsx';
 import { PRIMARY_HIGHLIGHT_PALETTE, hueToSolidColor } from '../../lib/hash';
+import { useSettingsStore } from '../../lib/settingsStore';
 import type { Rect, TextAnchor } from '../../types/annotation';
 import { DictionaryCard } from '../dictionary/DictionaryCard';
 import { lookupWord } from '../dictionary/dictionaryService';
@@ -45,6 +46,7 @@ export function SelectionActionBar({
     useState<DictionaryLookupResult | null>(null);
   const [dictionaryError, setDictionaryError] = useState<string | null>(null);
   const lookupNonceRef = useRef(0);
+  const fabSizePx = useSettingsStore((s) => s.fabSizePx);
 
   const anchorKey = getPendingAnchorKey(pendingAnchor);
 
@@ -260,7 +262,12 @@ export function SelectionActionBar({
   return (
     <div
       data-selection-ui="true"
-      className="pointer-events-auto fixed bottom-5 left-1/2 z-40 flex w-fit max-w-[calc(100%-2rem)] -translate-x-1/2 flex-col items-center"
+      style={
+        {
+          '--fab-clearance': `${fabSizePx + 16}px`,
+        } as CSSProperties
+      }
+      className="pointer-events-none fixed inset-x-3 bottom-[max(1rem,env(safe-area-inset-bottom,0px))] z-40 flex flex-col items-center sm:inset-x-auto sm:bottom-5 sm:left-1/2 sm:max-w-[calc(100vw-10rem)] sm:-translate-x-1/2"
     >
       {dictionaryOpen && lookupTarget && (
         <DictionaryCard
@@ -272,11 +279,19 @@ export function SelectionActionBar({
         />
       )}
 
-      <div className="overflow-hidden rounded-full border border-[#232831] bg-[#1C2129]/95 text-[#E6E9EE] shadow-2xl backdrop-blur-md">
-        <div className="flex flex-wrap items-center gap-1.5 px-3 py-2">
+      <div
+        role="toolbar"
+        aria-label="Selection actions"
+        className="pointer-events-auto mr-[var(--fab-clearance)] w-fit max-w-[calc(100%-var(--fab-clearance))] rounded-2xl border border-[#232831] bg-[#1C2129]/95 text-[#E6E9EE] shadow-2xl backdrop-blur-md sm:mr-0 sm:max-w-full sm:rounded-full"
+      >
+        <div className="flex flex-wrap items-center justify-center gap-1.5 px-2.5 py-2 sm:flex-nowrap sm:px-3">
           {showEditActions && (
             <>
-              <div className="flex items-center gap-2 px-1">
+              <div
+                role="group"
+                aria-label="Highlight colors"
+                className="flex shrink-0 items-center gap-2 px-1"
+              >
                 {PRIMARY_HIGHLIGHT_PALETTE.map((swatch) => {
                   const isActive =
                     activeHex.toLowerCase() === swatch.hex.toLowerCase();
@@ -293,7 +308,7 @@ export function SelectionActionBar({
                       }}
                       style={{ backgroundColor: swatch.hex }}
                       className={clsx(
-                        'h-5 w-5 rounded-full transition-transform active:scale-95',
+                        'h-6 w-6 rounded-full transition-transform active:scale-95 sm:h-5 sm:w-5',
                         isActive
                           ? 'scale-110 ring-2 ring-[#E6E9EE] ring-offset-2 ring-offset-[#1C2129]'
                           : 'opacity-90 hover:scale-110 hover:opacity-100',
@@ -304,17 +319,19 @@ export function SelectionActionBar({
               </div>
 
               <span
-                className="mx-0.5 h-5 w-px bg-[#232831]"
-                aria-hidden="true"
+                role="separator"
+                aria-orientation="vertical"
+                className="mx-0.5 hidden h-5 w-px bg-[#232831] sm:inline-block"
               />
 
               <button
                 type="button"
                 onPointerDown={(e) => e.preventDefault()}
                 onClick={() => setIsCommenting(true)}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#3B82F6]/20 px-3 py-1 text-xs font-medium text-[#E6E9EE] hover:bg-[#3B82F6]/35"
+                className="inline-flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[#3B82F6]/20 px-3 py-1 text-xs font-medium text-[#E6E9EE] hover:bg-[#3B82F6]/35 sm:min-h-7"
               >
                 <svg
+                  aria-hidden="true"
                   className="h-3.5 w-3.5 text-[#3B82F6]"
                   viewBox="0 0 24 24"
                   fill="none"
@@ -339,13 +356,14 @@ export function SelectionActionBar({
               onClick={handleDefine}
               aria-pressed={dictionaryOpen}
               className={clsx(
-                'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors',
+                'inline-flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition-colors sm:min-h-7',
                 dictionaryOpen
                   ? 'bg-[#3B82F6] text-white'
                   : 'bg-white/10 text-[#E6E9EE] hover:bg-white/20',
               )}
             >
               <svg
+                aria-hidden="true"
                 className="h-3.5 w-3.5"
                 viewBox="0 0 24 24"
                 fill="none"
@@ -368,7 +386,7 @@ export function SelectionActionBar({
             onClick={handleCopy}
             aria-label="Copy selected text"
             title="Copy quote"
-            className="inline-flex items-center gap-1 rounded-xl px-2 py-1.5 text-xs font-medium text-slate-300 hover:bg-white/10 hover:text-white"
+            className="inline-flex min-h-8 min-w-8 shrink-0 items-center justify-center gap-1 rounded-xl px-2 py-1.5 text-xs font-medium text-slate-300 hover:bg-white/10 hover:text-white sm:min-h-7 sm:min-w-7"
           >
             {copied ? (
               <span className="text-[11px] font-semibold text-emerald-300">
@@ -376,6 +394,7 @@ export function SelectionActionBar({
               </span>
             ) : (
               <svg
+                aria-hidden="true"
                 className="h-3.5 w-3.5"
                 viewBox="0 0 24 24"
                 fill="none"
@@ -394,9 +413,10 @@ export function SelectionActionBar({
             title="Dismiss"
             onPointerDown={(e) => e.preventDefault()}
             onClick={handleClose}
-            className="rounded-xl p-1.5 text-slate-400 hover:bg-white/10 hover:text-white"
+            className="inline-flex min-h-8 min-w-8 shrink-0 items-center justify-center rounded-xl p-1.5 text-slate-400 hover:bg-white/10 hover:text-white sm:min-h-7 sm:min-w-7"
           >
             <svg
+              aria-hidden="true"
               className="h-3.5 w-3.5"
               viewBox="0 0 24 24"
               fill="none"
