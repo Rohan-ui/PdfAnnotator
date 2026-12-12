@@ -20,6 +20,7 @@ import {
   type PendingSelectionAnchor,
 } from '../../annotations/SelectionActionBar';
 import { useSelectionCapture } from '../../annotations/useSelectionCapture';
+import { isSamePendingAnchor } from '../../annotations/selectionUtils';
 import { resolvePageQuoteToAnchor } from '../anchors/textAnchorToRects';
 import { AnnotationOverlay } from './AnnotationOverlay';
 import { TextLayer } from './TextLayer';
@@ -631,7 +632,9 @@ export function PageView({
       if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
         lastSelectionRangeRef.current = sel.getRangeAt(0).cloneRange();
       }
-      setPendingAnchor(resolved);
+      setPendingAnchor((prev) =>
+        isSamePendingAnchor(prev, resolved) ? prev : resolved,
+      );
     }
   }, [resolveCurrentSelection]);
 
@@ -703,7 +706,9 @@ export function PageView({
         if (!resolved) {
           return false;
         }
-        setPendingAnchor(resolved);
+        setPendingAnchor((prev) =>
+        isSamePendingAnchor(prev, resolved) ? prev : resolved,
+      );
         setInternalOpenNoteNonce((n) => n + 1);
         return true;
       },

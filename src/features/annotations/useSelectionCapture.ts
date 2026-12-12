@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { isSelectionUiEventTarget } from './selectionUtils';
 
 /**
  * Syncs active DOM text selection across desktop mouse drags and mobile
@@ -22,14 +23,24 @@ export function useSelectionCapture(captureSelection: () => void): void {
     };
 
     const onPointerDown = (event: PointerEvent) => {
+      if (isSelectionUiEventTarget(event.target)) {
+        return;
+      }
       if (event.pointerType === 'mouse') {
         isMouseDownRef.current = true;
       }
     };
 
-    const onPointerEnd = () => {
+    const onPointerEnd = (event?: Event) => {
+      if (event && isSelectionUiEventTarget(event.target)) {
+        return;
+      }
       isMouseDownRef.current = false;
       scheduleCapture(40);
+    };
+
+    const onWindowBlur = () => {
+      onPointerEnd();
     };
 
     const onSelectionChange = () => {
@@ -44,7 +55,7 @@ export function useSelectionCapture(captureSelection: () => void): void {
     document.addEventListener('touchend', onPointerEnd, { passive: true });
     document.addEventListener('touchcancel', onPointerEnd, { passive: true });
     document.addEventListener('selectionchange', onSelectionChange);
-    window.addEventListener('blur', onPointerEnd);
+    window.addEventListener('blur', onWindowBlur);
 
     return () => {
       if (settleTimer !== null) {
@@ -56,7 +67,7 @@ export function useSelectionCapture(captureSelection: () => void): void {
       document.removeEventListener('touchend', onPointerEnd);
       document.removeEventListener('touchcancel', onPointerEnd);
       document.removeEventListener('selectionchange', onSelectionChange);
-      window.removeEventListener('blur', onPointerEnd);
+      window.removeEventListener('blur', onWindowBlur);
     };
   }, [captureSelection]);
 }
