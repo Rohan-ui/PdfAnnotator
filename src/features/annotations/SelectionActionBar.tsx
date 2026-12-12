@@ -4,7 +4,7 @@ import { PRIMARY_HIGHLIGHT_PALETTE, hueToSolidColor } from '../../lib/hash';
 import type { Rect, TextAnchor } from '../../types/annotation';
 import { DictionaryCard } from '../dictionary/DictionaryCard';
 import { lookupWord } from '../dictionary/dictionaryService';
-import { normalizeLookupWord } from '../dictionary/lemmatizer';
+import { getSelectionBarPermissions } from '../dictionary/lemmatizer';
 import type { DictionaryLookupResult } from '../dictionary/types';
 
 export interface PendingSelectionAnchor {
@@ -64,7 +64,8 @@ export function SelectionActionBar({
   }
 
   const quote = pendingAnchor.textAnchor.quote;
-  const lookupTarget = normalizeLookupWord(quote);
+  const { showEditActions, lookupWord: lookupTarget } =
+    getSelectionBarPermissions(canEdit, quote);
   const preview = quote.length > 110 ? `${quote.slice(0, 110)}…` : quote;
   const activeHex = selectedColor || hueToSolidColor(authorHue);
 
@@ -141,7 +142,7 @@ export function SelectionActionBar({
     onCancel();
   };
 
-  if (isCommenting && canEdit) {
+  if (isCommenting && showEditActions) {
     return (
       <>
         <div
@@ -265,7 +266,7 @@ export function SelectionActionBar({
 
       <div className="overflow-hidden rounded-full border border-[#232831] bg-[#1C2129]/95 text-[#E6E9EE] shadow-2xl backdrop-blur-md">
         <div className="flex flex-wrap items-center gap-1.5 px-3 py-2">
-          {canEdit && (
+          {showEditActions && (
             <>
               <div className="flex items-center gap-2 px-1">
                 {PRIMARY_HIGHLIGHT_PALETTE.map((swatch) => {

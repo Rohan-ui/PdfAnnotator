@@ -538,7 +538,7 @@ export function PageView({
   }, [searchHighlight]);
 
   const resolveCurrentSelection = useCallback((): PendingSelectionAnchor | null => {
-    if (!documentModel || !canEdit) {
+    if (!documentModel) {
       return null;
     }
     const selection = window.getSelection();
@@ -622,7 +622,7 @@ export function PageView({
       return resolveForTextLayer(endTextLayerEl);
     }
     return null;
-  }, [canEdit, documentModel]);
+  }, [documentModel]);
 
   const captureSelection = useCallback(() => {
     const resolved = resolveCurrentSelection();
@@ -696,6 +696,9 @@ export function PageView({
       fitToWidth,
       centerHorizontally: centerPdfHorizontally,
       openNoteIfSelected: () => {
+        if (!canEdit) {
+          return false;
+        }
         const resolved = resolveCurrentSelection() ?? pendingAnchor;
         if (!resolved) {
           return false;
@@ -706,6 +709,7 @@ export function PageView({
       },
     }),
     [
+      canEdit,
       centerPdfHorizontally,
       fitToWidth,
       jumpToPage,
@@ -1000,20 +1004,19 @@ export function PageView({
         </div>
       </div>
 
-      {canEdit && (
-        <SelectionActionBar
-          pendingAnchor={pendingAnchor}
-          authorHue={authorHue}
-          selectedColor={selectedColor}
-          openNoteNonce={effectiveOpenNoteNonce}
-          onColorChange={setSelectedColor}
-          onHighlight={(colorHex) => commitAnnotation('highlight', colorHex)}
-          onCommentSubmit={(comment, colorHex) =>
-            commitAnnotation('comment', colorHex, comment)
-          }
-          onCancel={clearPendingSelection}
-        />
-      )}
+      <SelectionActionBar
+        pendingAnchor={pendingAnchor}
+        authorHue={authorHue}
+        selectedColor={selectedColor}
+        canEdit={canEdit}
+        openNoteNonce={effectiveOpenNoteNonce}
+        onColorChange={setSelectedColor}
+        onHighlight={(colorHex) => commitAnnotation('highlight', colorHex)}
+        onCommentSubmit={(comment, colorHex) =>
+          commitAnnotation('comment', colorHex, comment)
+        }
+        onCancel={clearPendingSelection}
+      />
     </section>
   );
 }

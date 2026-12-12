@@ -1,4 +1,11 @@
+import { useEffect, useState } from 'react';
 import { NotepadLogo } from '../../components/NotepadLogo';
+import {
+  clearOfflineDictionaryData,
+  downloadOfflineDictionary,
+  getOfflineDictionaryStatus,
+} from '../dictionary/dictionaryService';
+import type { DictionaryPackStatus } from '../dictionary/types';
 import { useSettingsStore } from '../../lib/settingsStore';
 import type { ResolvedTheme } from '../../lib/theme';
 
@@ -15,6 +22,62 @@ export function SettingsView({
 }: SettingsViewProps) {
   const { fabSizePx, fabOpacity, setFabSizePx, setFabOpacity, resetSettings } =
     useSettingsStore();
+  const [dictStatus, setDictStatus] = useState<DictionaryPackStatus | null>(null);
+  const [dictBusy, setDictBusy] = useState(false);
+  const [dictError, setDictError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void getOfflineDictionaryStatus()
+      .then((status) => {
+        if (active) {
+          setDictStatus(status);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleDownloadDictionary = () => {
+    setDictBusy(true);
+    setDictError(null);
+    void downloadOfflineDictionary()
+      .then((status) => {
+        setDictStatus(status);
+      })
+      .catch((err) => {
+        setDictError(
+          err instanceof Error
+            ? err.message
+            : 'Failed to download offline dictionary.',
+        );
+      })
+      .finally(() => {
+        setDictBusy(false);
+      });
+  };
+
+  const handleClearDictionary = () => {
+    setDictBusy(true);
+    setDictError(null);
+    void clearOfflineDictionaryData()
+      .then(() => getOfflineDictionaryStatus())
+      .then((status) => {
+        setDictStatus(status);
+      })
+      .catch((err) => {
+        setDictError(
+          err instanceof Error
+            ? err.message
+            : 'Failed to clear dictionary cache.',
+        );
+      })
+      .finally(() => {
+        setDictBusy(false);
+      });
+  };
 
   const iconSizePx = Math.max(14, Math.round(fabSizePx * 0.56));
 
@@ -138,6 +201,54 @@ export function SettingsView({
                 <NotepadLogo className="h-full w-full" />
               </div>
             </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Offline Dictionary */}
+      <div className="rounded-[14px] border border-[#E6DEC8] bg-[#FDFBF7] p-4 dark:border-[#362D24] dark:bg-[#241E18]">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h3 className="text-sm font-semibold text-[#2B2118] dark:text-[#F3ECE2]">
+              Offline Dictionary
+            </h3>
+            <p className="text-xs text-[#736355] dark:text-[#B3A496]">
+              {dictStatus === null
+                ? 'Checking local dictionary cache…'
+                : dictStatus.downloaded
+                  ? `Ready · ${dictStatus.wordCount.toLocaleString()} words stored locally`
+                  : 'Not downloaded yet · downloads ~3 MB once on first Define'}
+            </p>
+            {dictError && (
+              <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">
+                {dictError}
+              </p>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            {dictStatus?.downloaded && (
+              <button
+                type="button"
+                disabled={dictBusy}
+                onClick={handleClearDictionary}
+                className="rounded-full border border-[#D9CEBC] px-3 py-1.5 text-xs font-medium text-[#5C4D40] hover:bg-[#EAE2D3] disabled:opacity-50 dark:border-[#3A3026] dark:text-[#C9BBAE] dark:hover:bg-[#312920]"
+              >
+                Clear Cache
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={dictBusy}
+              onClick={handleDownloadDictionary}
+              className="rounded-full bg-[#2B2118] px-4 py-1.5 text-xs font-medium text-[#F6F1E8] hover:bg-[#3F3124] disabled:opacity-50 dark:bg-[#F3ECE2] dark:text-[#1A1612] dark:hover:bg-[#E2D8C8]"
+            >
+              {dictBusy
+                ? 'Working…'
+                : dictStatus?.downloaded
+                  ? 'Redownload'
+                  : 'Download Offline Pack'}
+            </button>
           </div>
         </div>
       </div>

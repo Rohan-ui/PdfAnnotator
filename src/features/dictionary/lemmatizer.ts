@@ -97,3 +97,21 @@ export function generateLemmaCandidates(
 
   return candidates;
 }
+
+export interface SelectionBarPermissions {
+  showEditActions: boolean;
+  lookupWord: string | null;
+}
+
+/**
+ * Determine which SelectionActionBar controls are available for a selection.
+ */
+export function getSelectionBarPermissions(
+  canEdit: boolean,
+  rawQuote: string,
+): SelectionBarPermissions {
+  return {
+    showEditActions: canEdit,
+    lookupWord: normalizeLookupWord(rawQuote),
+  };
+}
