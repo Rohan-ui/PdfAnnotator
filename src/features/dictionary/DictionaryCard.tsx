@@ -56,7 +56,7 @@ export function DictionaryCard({
     <div
       role="region"
       aria-label={`Definition of ${word}`}
-      className="mb-2 w-[min(25rem,calc(100vw-2rem))] rounded-2xl border border-[#232831] bg-[#1C2129]/95 p-3.5 text-[#E6E9EE] shadow-2xl backdrop-blur-md"
+      className="pointer-events-auto mb-2 w-full max-w-[25rem] rounded-2xl border border-[#232831] bg-[#1C2129]/95 p-3.5 text-[#E6E9EE] shadow-2xl backdrop-blur-md sm:w-[min(25rem,calc(100vw-2rem))]"
     >
       <div className="flex items-start justify-between gap-2 border-b border-[#232831] pb-2">
         <div className="min-w-0">
@@ -74,9 +74,10 @@ export function DictionaryCard({
                 onClick={handlePlayAudio}
                 aria-label="Play pronunciation"
                 title="Play pronunciation"
-                className="inline-flex h-5 w-5 items-center justify-center rounded-full text-[#A9B1BD] hover:bg-white/10 hover:text-white"
+                className="inline-flex min-h-7 min-w-7 items-center justify-center rounded-full text-[#A9B1BD] hover:bg-white/10 hover:text-white"
               >
                 <svg
+                  aria-hidden="true"
                   className="h-3.5 w-3.5"
                   viewBox="0 0 24 24"
                   fill="none"
@@ -109,9 +110,10 @@ export function DictionaryCard({
           onPointerDown={(e) => e.preventDefault()}
           onClick={onClose}
           aria-label="Close definition"
-          className="rounded-lg p-1 text-[#A9B1BD] hover:bg-white/10 hover:text-[#E6E9EE]"
+          className="inline-flex min-h-7 min-w-7 items-center justify-center rounded-lg p-1 text-[#A9B1BD] hover:bg-white/10 hover:text-[#E6E9EE]"
         >
           <svg
+            aria-hidden="true"
             className="h-3.5 w-3.5"
             viewBox="0 0 24 24"
             fill="none"
@@ -123,7 +125,7 @@ export function DictionaryCard({
         </button>
       </div>
 
-      <div className="mt-2.5 max-h-56 space-y-2.5 overflow-y-auto pr-1 text-xs leading-relaxed">
+      <div className="mt-2.5 max-h-[42dvh] space-y-2.5 overflow-y-auto pr-1 text-xs leading-relaxed sm:max-h-56">
         {isLoading && (
           <p className="py-2 text-[#A9B1BD]">Looking up “{word}”…</p>
         )}
