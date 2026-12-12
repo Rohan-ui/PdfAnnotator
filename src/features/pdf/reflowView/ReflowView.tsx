@@ -318,7 +318,7 @@ export function ReflowView({
   }, [documentModel, focusMode, isFullscreen, onPageChange, paragraphs.length]);
 
   const resolveCurrentSelection = useCallback((): PendingSelectionAnchor | null => {
-    if (!documentModel || !articleRef.current || !reflowMapRef.current || !canEdit) {
+    if (!documentModel || !articleRef.current || !reflowMapRef.current) {
       return null;
     }
     const selection = window.getSelection();
@@ -340,7 +340,7 @@ export function ReflowView({
       offsets.charStart,
       offsets.charEnd,
     );
-  }, [canEdit, documentModel]);
+  }, [documentModel]);
 
   const captureReflowSelection = useCallback(() => {
     const resolved = resolveCurrentSelection();
@@ -375,6 +375,9 @@ export function ReflowView({
         target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       },
       openNoteIfSelected: () => {
+        if (!canEdit) {
+          return false;
+        }
         const resolved = resolveCurrentSelection() ?? pendingAnchor;
         if (!resolved) {
           return false;
@@ -384,7 +387,7 @@ export function ReflowView({
         return true;
       },
     }),
-    [pendingAnchor, resolveCurrentSelection],
+    [canEdit, pendingAnchor, resolveCurrentSelection],
   );
 
   useSelectionCapture(captureReflowSelection);
@@ -647,20 +650,19 @@ export function ReflowView({
         })}
       </article>
 
-      {canEdit && (
-        <SelectionActionBar
-          pendingAnchor={pendingAnchor}
-          authorHue={authorHue}
-          selectedColor={selectedColor}
-          openNoteNonce={openNoteNonce}
-          onColorChange={setSelectedColor}
-          onHighlight={(colorHex) => commitAnnotation('highlight', colorHex)}
-          onCommentSubmit={(comment, colorHex) =>
-            commitAnnotation('comment', colorHex, comment)
-          }
-          onCancel={clearPendingSelection}
-        />
-      )}
+      <SelectionActionBar
+        pendingAnchor={pendingAnchor}
+        authorHue={authorHue}
+        selectedColor={selectedColor}
+        canEdit={canEdit}
+        openNoteNonce={openNoteNonce}
+        onColorChange={setSelectedColor}
+        onHighlight={(colorHex) => commitAnnotation('highlight', colorHex)}
+        onCommentSubmit={(comment, colorHex) =>
+          commitAnnotation('comment', colorHex, comment)
+        }
+        onCancel={clearPendingSelection}
+      />
     </section>
   );
 }

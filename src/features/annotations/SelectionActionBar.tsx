@@ -1,7 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
 import { PRIMARY_HIGHLIGHT_PALETTE, hueToSolidColor } from '../../lib/hash';
 import type { Rect, TextAnchor } from '../../types/annotation';
+import { DictionaryCard } from '../dictionary/DictionaryCard';
+import { lookupWord } from '../dictionary/dictionaryService';
+import { getSelectionBarPermissions } from '../dictionary/lemmatizer';
+import type { DictionaryLookupResult } from '../dictionary/types';
 
 export interface PendingSelectionAnchor {
   textAnchor: TextAnchor;
@@ -12,6 +16,7 @@ interface SelectionActionBarProps {
   pendingAnchor: PendingSelectionAnchor | null;
   authorHue: number;
   selectedColor: string;
+  canEdit?: boolean;
   openNoteNonce?: number;
   onColorChange: (colorHex: string) => void;
   onHighlight: (colorHex: string) => void;
@@ -23,6 +28,7 @@ export function SelectionActionBar({
   pendingAnchor,
   authorHue,
   selectedColor,
+  canEdit = true,
   openNoteNonce = 0,
   onColorChange,
   onHighlight,
@@ -32,22 +38,41 @@ export function SelectionActionBar({
   const [isCommenting, setIsCommenting] = useState(false);
   const [commentDraft, setCommentDraft] = useState('');
   const [copied, setCopied] = useState(false);
+  const [dictionaryOpen, setDictionaryOpen] = useState(false);
+  const [dictionaryLoading, setDictionaryLoading] = useState(false);
+  const [dictionaryResult, setDictionaryResult] =
+    useState<DictionaryLookupResult | null>(null);
+  const [dictionaryError, setDictionaryError] = useState<string | null>(null);
+  const lookupNonceRef = useRef(0);
 
   useEffect(() => {
-    if (openNoteNonce > 0 && pendingAnchor) {
+    if (openNoteNonce > 0 && pendingAnchor && canEdit) {
       setIsCommenting(true);
     }
-  }, [openNoteNonce, pendingAnchor]);
+  }, [canEdit, openNoteNonce, pendingAnchor]);
+
+  useEffect(() => {
+    lookupNonceRef.current += 1;
+    setDictionaryOpen(false);
+    setDictionaryLoading(false);
+    setDictionaryResult(null);
+    setDictionaryError(null);
+  }, [pendingAnchor]);
 
   if (!pendingAnchor) {
     return null;
   }
 
   const quote = pendingAnchor.textAnchor.quote;
+  const { showEditActions, lookupWord: lookupTarget } =
+    getSelectionBarPermissions(canEdit, quote);
   const preview = quote.length > 110 ? `${quote.slice(0, 110)}…` : quote;
   const activeHex = selectedColor || hueToSolidColor(authorHue);
 
   const handleSaveComment = () => {
+    if (!canEdit) {
+      return;
+    }
     const trimmed = commentDraft.trim();
     if (!trimmed) {
       return;
@@ -67,13 +92,57 @@ export function SelectionActionBar({
     });
   };
 
+  const handleDefine = () => {
+    if (!lookupTarget) {
+      return;
+    }
+    if (dictionaryOpen) {
+      setDictionaryOpen(false);
+      return;
+    }
+    setDictionaryOpen(true);
+    if (dictionaryResult || dictionaryLoading) {
+      return;
+    }
+
+    const requestId = ++lookupNonceRef.current;
+    setDictionaryLoading(true);
+    setDictionaryError(null);
+
+    void lookupWord(lookupTarget)
+      .then((res) => {
+        if (lookupNonceRef.current !== requestId) {
+          return;
+        }
+        setDictionaryResult(res);
+      })
+      .catch((err) => {
+        if (lookupNonceRef.current !== requestId) {
+          return;
+        }
+        setDictionaryError(
+          err instanceof Error ? err.message : 'Dictionary lookup failed.',
+        );
+      })
+      .finally(() => {
+        if (lookupNonceRef.current === requestId) {
+          setDictionaryLoading(false);
+        }
+      });
+  };
+
   const handleClose = () => {
+    lookupNonceRef.current += 1;
     setIsCommenting(false);
     setCommentDraft('');
+    setDictionaryOpen(false);
+    setDictionaryLoading(false);
+    setDictionaryResult(null);
+    setDictionaryError(null);
     onCancel();
   };
 
-  if (isCommenting) {
+  if (isCommenting && showEditActions) {
     return (
       <>
         <div
@@ -184,59 +253,106 @@ export function SelectionActionBar({
   }
 
   return (
-    <div className="pointer-events-auto fixed bottom-5 left-1/2 z-40 w-fit max-w-[calc(100%-6rem)] -translate-x-1/2">
+    <div className="pointer-events-auto fixed bottom-5 left-1/2 z-40 flex w-fit max-w-[calc(100%-2rem)] -translate-x-1/2 flex-col items-center">
+      {dictionaryOpen && lookupTarget && (
+        <DictionaryCard
+          word={lookupTarget}
+          result={dictionaryResult}
+          isLoading={dictionaryLoading}
+          error={dictionaryError}
+          onClose={() => setDictionaryOpen(false)}
+        />
+      )}
+
       <div className="overflow-hidden rounded-full border border-[#232831] bg-[#1C2129]/95 text-[#E6E9EE] shadow-2xl backdrop-blur-md">
         <div className="flex flex-wrap items-center gap-1.5 px-3 py-2">
-          <div className="flex items-center gap-2 px-1">
-            {PRIMARY_HIGHLIGHT_PALETTE.map((swatch) => {
-              const isActive =
-                activeHex.toLowerCase() === swatch.hex.toLowerCase();
-              return (
-                <button
-                  key={swatch.id}
-                  type="button"
-                  aria-label={`Highlight ${swatch.label}`}
-                  title={`Highlight ${swatch.label}`}
-                  onPointerDown={(e) => e.preventDefault()}
-                  onClick={() => {
-                    onColorChange(swatch.hex);
-                    onHighlight(swatch.hex);
-                  }}
-                  style={{ backgroundColor: swatch.hex }}
-                  className={clsx(
-                    'h-5 w-5 rounded-full transition-transform active:scale-95',
-                    isActive
-                      ? 'scale-110 ring-2 ring-[#E6E9EE] ring-offset-2 ring-offset-[#1C2129]'
-                      : 'opacity-90 hover:scale-110 hover:opacity-100',
-                  )}
-                />
-              );
-            })}
-          </div>
+          {showEditActions && (
+            <>
+              <div className="flex items-center gap-2 px-1">
+                {PRIMARY_HIGHLIGHT_PALETTE.map((swatch) => {
+                  const isActive =
+                    activeHex.toLowerCase() === swatch.hex.toLowerCase();
+                  return (
+                    <button
+                      key={swatch.id}
+                      type="button"
+                      aria-label={`Highlight ${swatch.label}`}
+                      title={`Highlight ${swatch.label}`}
+                      onPointerDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        onColorChange(swatch.hex);
+                        onHighlight(swatch.hex);
+                      }}
+                      style={{ backgroundColor: swatch.hex }}
+                      className={clsx(
+                        'h-5 w-5 rounded-full transition-transform active:scale-95',
+                        isActive
+                          ? 'scale-110 ring-2 ring-[#E6E9EE] ring-offset-2 ring-offset-[#1C2129]'
+                          : 'opacity-90 hover:scale-110 hover:opacity-100',
+                      )}
+                    />
+                  );
+                })}
+              </div>
 
-          <span className="mx-0.5 h-5 w-px bg-[#232831]" aria-hidden="true" />
-
-          <button
-            type="button"
-            onPointerDown={(e) => e.preventDefault()}
-            onClick={() => setIsCommenting(true)}
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#3B82F6]/20 px-3 py-1 text-xs font-medium text-[#E6E9EE] hover:bg-[#3B82F6]/35"
-          >
-            <svg
-              className="h-3.5 w-3.5 text-[#3B82F6]"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={2}
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M7 8h10M7 12h6m-1 8-4-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-3l-4 4Z"
+              <span
+                className="mx-0.5 h-5 w-px bg-[#232831]"
+                aria-hidden="true"
               />
-            </svg>
-            <span>Add note</span>
-          </button>
+
+              <button
+                type="button"
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={() => setIsCommenting(true)}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#3B82F6]/20 px-3 py-1 text-xs font-medium text-[#E6E9EE] hover:bg-[#3B82F6]/35"
+              >
+                <svg
+                  className="h-3.5 w-3.5 text-[#3B82F6]"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={2}
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M7 8h10M7 12h6m-1 8-4-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-3l-4 4Z"
+                  />
+                </svg>
+                <span>Add note</span>
+              </button>
+            </>
+          )}
+
+          {lookupTarget && (
+            <button
+              type="button"
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={handleDefine}
+              aria-pressed={dictionaryOpen}
+              className={clsx(
+                'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors',
+                dictionaryOpen
+                  ? 'bg-[#3B82F6] text-white'
+                  : 'bg-white/10 text-[#E6E9EE] hover:bg-white/20',
+              )}
+            >
+              <svg
+                className="h-3.5 w-3.5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={2}
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20M4 19.5V5a2 2 0 0 1 2-2h14v18H6.5A2.5 2.5 0 0 1 4 19.5Z"
+                />
+              </svg>
+              <span>Define</span>
+            </button>
+          )}
 
           <button
             type="button"

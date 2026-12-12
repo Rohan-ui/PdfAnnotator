@@ -1,6 +1,10 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { DriveFile } from '../features/drive/types';
 import type { SidecarAnnotationFile } from '../types/annotation';
+import type {
+  DictionaryEntry,
+  WordNetPack,
+} from '../features/dictionary/types';
 
 export interface CachedPdfRecord {
   fileId: string;
@@ -80,10 +84,18 @@ interface PdfAnnotatorDB extends DBSchema {
     key: string;
     value: BookReadingState;
   };
+  dictionaryPack: {
+    key: string;
+    value: WordNetPack;
+  };
+  dictionaryEntries: {
+    key: string;
+    value: DictionaryEntry;
+  };
 }
 
 const DB_NAME = 'pdf-annotator-byoc';
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 
 let dbPromise: Promise<IDBPDatabase<PdfAnnotatorDB>> | null = null;
 
@@ -109,6 +121,12 @@ function getDb(): Promise<IDBPDatabase<PdfAnnotatorDB>> {
         }
         if (!db.objectStoreNames.contains('readingState')) {
           db.createObjectStore('readingState', { keyPath: 'fileId' });
+        }
+        if (!db.objectStoreNames.contains('dictionaryPack')) {
+          db.createObjectStore('dictionaryPack', { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains('dictionaryEntries')) {
+          db.createObjectStore('dictionaryEntries', { keyPath: 'word' });
         }
       },
     });
@@ -217,6 +235,40 @@ export async function listReadingStates(): Promise<Map<string, BookReadingState>
   const db = await getDb();
   const all = await db.getAll('readingState');
   return new Map(all.map((rec) => [rec.fileId, rec]));
+}
+
+export async function getDictionaryPack(): Promise<WordNetPack | undefined> {
+  const db = await getDb();
+  return db.get('dictionaryPack', 'wordnet-en');
+}
+
+export async function putDictionaryPack(pack: WordNetPack): Promise<void> {
+  const db = await getDb();
+  await db.put('dictionaryPack', pack);
+}
+
+export async function clearDictionaryPack(): Promise<void> {
+  const db = await getDb();
+  await db.delete('dictionaryPack', 'wordnet-en');
+}
+
+export async function getCachedDictionaryEntry(
+  word: string,
+): Promise<DictionaryEntry | undefined> {
+  const db = await getDb();
+  return db.get('dictionaryEntries', word);
+}
+
+export async function putCachedDictionaryEntry(
+  entry: DictionaryEntry,
+): Promise<void> {
+  const db = await getDb();
+  await db.put('dictionaryEntries', entry);
+}
+
+export async function clearCachedDictionaryEntries(): Promise<void> {
+  const db = await getDb();
+  await db.clear('dictionaryEntries');
 }
 
 /**
