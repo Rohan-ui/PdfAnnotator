@@ -63,3 +63,44 @@ test('buildWordnetPayload handles Object.prototype headwords such as constructor
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('buildWordnetPayload ranks senses using index files and preserves all parts of speech', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wn-rank-'));
+  try {
+    // Noun file has 7 senses in offset order, but index.noun ranks 00007000 first.
+    const nounLines = [
+      '00001000 03 n 01 study 0 000 | rare noun sense 1',
+      '00002000 03 n 01 study 0 000 | rare noun sense 2',
+      '00003000 03 n 01 study 0 000 | rare noun sense 3',
+      '00004000 03 n 01 study 0 000 | rare noun sense 4',
+      '00005000 03 n 01 study 0 000 | rare noun sense 5',
+      '00006000 03 n 01 study 0 000 | rare noun sense 6',
+      '00007000 03 n 01 study 0 000 | common noun sense',
+    ].join('\n');
+    const verbLines =
+      '00008000 03 v 01 study 0 000 | consider in detail and subject to an analysis\n';
+
+    fs.writeFileSync(path.join(tmpDir, 'data.noun'), `${nounLines}\n`);
+    fs.writeFileSync(path.join(tmpDir, 'data.verb'), verbLines);
+    fs.writeFileSync(
+      path.join(tmpDir, 'index.noun'),
+      'study n 7 1 @ 7 2 00007000 00001000 00002000 00003000 00004000 00005000 00006000\n',
+    );
+    fs.writeFileSync(
+      path.join(tmpDir, 'index.verb'),
+      'study v 1 1 @ 1 5 00008000\n',
+    );
+
+    const payload = buildWordnetPayload(tmpDir);
+    const senses = payload.entries.study;
+    assert.ok(senses);
+    assert.equal(senses.some((s) => s.pos === 'verb'), true);
+    assert.equal(senses.some((s) => s.pos === 'noun'), true);
+    // Verb has higher tagsense_cnt (5 vs 2), so verb appears first; noun puts 00007000 first.
+    assert.equal(senses[0].pos, 'verb');
+    const firstNoun = senses.find((s) => s.pos === 'noun');
+    assert.equal(firstNoun?.def, 'common noun sense');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

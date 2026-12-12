@@ -22,3 +22,4 @@ test('editable single-word selection enables edit actions and lookup', () => {
     lookupWord: 'ephemeral',
   });
 });
+

@@ -2,11 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const POS_FILES = [
-  ['noun', 'data.noun', 'noun.exc'],
-  ['verb', 'data.verb', 'verb.exc'],
-  ['adj', 'data.adj', 'adj.exc'],
-  ['adv', 'data.adv', 'adv.exc'],
+  ['noun', 'data.noun', 'index.noun', 'noun.exc'],
+  ['verb', 'data.verb', 'index.verb', 'verb.exc'],
+  ['adj', 'data.adj', 'index.adj', 'adj.exc'],
+  ['adv', 'data.adv', 'index.adv', 'adv.exc'],
 ];
+
+const MAX_SENSES_PER_POS = 3;
+const MAX_TOTAL_SENSES = 8;
 
 const BUILTIN_IRREGULAR_EXCEPTIONS = {
   // Common irregular nouns
@@ -235,19 +238,68 @@ export function parseExceptionLines(text) {
   return map;
 }
 
+function parseIndexLines(text) {
+  const indexMap = Object.create(null);
+  for (const rawLine of text.split(/\r?\n/)) {
+    if (!rawLine || /^\s/.test(rawLine)) {
+      continue;
+    }
+    const parts = rawLine.trim().split(/\s+/);
+    if (parts.length < 6) {
+      continue;
+    }
+    const lemma = parts[0].toLowerCase();
+    if (!lemma || lemma.includes('_')) {
+      continue;
+    }
+    const synsetCount = Number.parseInt(parts[2], 10);
+    if (!Number.isFinite(synsetCount) || synsetCount <= 0 || parts.length < synsetCount + 2) {
+      continue;
+    }
+    const tagsenseCnt = Number.parseInt(parts[parts.length - synsetCount - 1], 10) || 0;
+    const offsets = parts.slice(parts.length - synsetCount);
+    indexMap[lemma] = { tagsenseCnt, offsets };
+  }
+  return indexMap;
+}
+
+function appendUniqueSenses(target, incoming, limit) {
+  for (const sense of incoming) {
+    if (target.length >= limit) {
+      break;
+    }
+    const duplicate = target.some(
+      (item) => item.pos === sense.pos && item.def === sense.def,
+    );
+    if (!duplicate) {
+      target.push(sense);
+    }
+  }
+}
+
 /**
  * Compile WordNet data files in `dirPath` into a compact JSON payload for browser offline use.
  */
 export function buildWordnetPayload(dirPath) {
-  const entries = Object.create(null);
+  // word -> Array<{ pos, tagsenseCnt, senses }>
+  const bucketsByWord = Object.create(null);
   const exceptions = Object.assign(
     Object.create(null),
     BUILTIN_IRREGULAR_EXCEPTIONS,
   );
 
-  for (const [pos, dataFile, excFile] of POS_FILES) {
+  for (const [pos, dataFile, indexFile, excFile] of POS_FILES) {
     const dataPath = path.join(dirPath, dataFile);
+    const indexPath = path.join(dirPath, indexFile);
+
     if (fs.existsSync(dataPath)) {
+      const hasIndex = fs.existsSync(indexPath);
+      const indexMap = hasIndex
+        ? parseIndexLines(fs.readFileSync(indexPath, 'utf8'))
+        : null;
+      const offsetToSense = Object.create(null);
+      const fallbackByWord = Object.create(null);
+
       const content = fs.readFileSync(dataPath, 'utf8');
       for (const line of content.split(/\r?\n/)) {
         const parsed = parseDataLine(line, pos);
@@ -258,22 +310,54 @@ export function buildWordnetPayload(dirPath) {
           ? { pos: parsed.pos, def: parsed.def, ex: parsed.ex }
           : { pos: parsed.pos, def: parsed.def };
 
-        for (const word of parsed.words) {
-          // Skip multi-word phrases since single-word selection lookup only queries single tokens.
-          if (/\s/.test(word)) {
-            continue;
+        if (indexMap) {
+          const offset = line.trim().slice(0, 8);
+          if (offset) {
+            offsetToSense[offset] = sense;
           }
-          const existing = entries[word];
-          if (!existing) {
-            entries[word] = [sense];
-          } else if (existing.length < 6) {
-            const duplicate = existing.some(
-              (item) => item.pos === sense.pos && item.def === sense.def,
-            );
-            if (!duplicate) {
-              existing.push(sense);
+        } else {
+          for (const word of parsed.words) {
+            if (/\s/.test(word)) {
+              continue;
+            }
+            if (!fallbackByWord[word]) {
+              fallbackByWord[word] = [];
+            }
+            appendUniqueSenses(fallbackByWord[word], [sense], MAX_SENSES_PER_POS);
+          }
+        }
+      }
+
+      if (indexMap) {
+        for (const word of Object.keys(indexMap)) {
+          const { tagsenseCnt, offsets } = indexMap[word];
+          const senses = [];
+          for (const offset of offsets) {
+            const sense = offsetToSense[offset];
+            if (sense) {
+              appendUniqueSenses(senses, [sense], MAX_SENSES_PER_POS);
+              if (senses.length >= MAX_SENSES_PER_POS) {
+                break;
+              }
             }
           }
+          if (senses.length > 0) {
+            if (!bucketsByWord[word]) {
+              bucketsByWord[word] = [];
+            }
+            bucketsByWord[word].push({ pos, tagsenseCnt, senses });
+          }
+        }
+      } else {
+        for (const word of Object.keys(fallbackByWord)) {
+          if (!bucketsByWord[word]) {
+            bucketsByWord[word] = [];
+          }
+          bucketsByWord[word].push({
+            pos,
+            tagsenseCnt: 0,
+            senses: fallbackByWord[word],
+          });
         }
       }
     }
@@ -282,6 +366,22 @@ export function buildWordnetPayload(dirPath) {
     if (fs.existsSync(excPath)) {
       const excText = fs.readFileSync(excPath, 'utf8');
       Object.assign(exceptions, parseExceptionLines(excText));
+    }
+  }
+
+  const entries = Object.create(null);
+  for (const word of Object.keys(bucketsByWord)) {
+    const buckets = bucketsByWord[word];
+    buckets.sort((a, b) => b.tagsenseCnt - a.tagsenseCnt);
+    const merged = [];
+    for (const bucket of buckets) {
+      appendUniqueSenses(merged, bucket.senses, MAX_TOTAL_SENSES);
+      if (merged.length >= MAX_TOTAL_SENSES) {
+        break;
+      }
+    }
+    if (merged.length > 0) {
+      entries[word] = merged;
     }
   }
 

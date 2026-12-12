@@ -20,3 +20,4 @@ fs.writeFileSync(outFile, compressed);
 const wordCount = Object.keys(payload.entries).length;
 const mb = (compressed.byteLength / (1024 * 1024)).toFixed(2);
 console.log(`Built ${outFile} (${wordCount} words, ${mb} MB gzip)`);
+

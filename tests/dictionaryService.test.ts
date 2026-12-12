@@ -189,3 +189,4 @@ test('parseFreeDictionaryResponse parses valid payload and normalizes audio URL'
   assert.equal(parseFreeDictionaryResponse({ title: 'No Definitions Found' }, 'xyz'), null);
   assert.equal(parseFreeDictionaryResponse([], 'xyz'), null);
 });
+

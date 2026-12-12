@@ -32,9 +32,23 @@ function pushUnique(out: string[], value: string): void {
 }
 
 function addSuffixBaseVariants(out: string[], stem: string): void {
+  const isDoubled =
+    stem.length >= 2 && stem[stem.length - 1] === stem[stem.length - 2];
+  const prefersSilentE =
+    !isDoubled &&
+    /(?:[^aeiou][aeiou][bcdfgjklmnpqrstvz]|^[bcdfghjklmnpqrstvwxyz]{1,2}[aeiou])$/i.test(
+      stem,
+    );
+
+  if (prefersSilentE) {
+    pushUnique(out, `${stem}e`);
+    pushUnique(out, stem);
+    return;
+  }
+
   pushUnique(out, stem);
   pushUnique(out, `${stem}e`);
-  if (stem.length >= 2 && stem[stem.length - 1] === stem[stem.length - 2]) {
+  if (isDoubled) {
     pushUnique(out, stem.slice(0, -1));
   }
 }

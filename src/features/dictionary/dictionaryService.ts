@@ -343,3 +343,4 @@ export async function clearOfflineDictionaryData(): Promise<void> {
   packLoadPromise = null;
   await Promise.all([clearDictionaryPack(), clearCachedDictionaryEntries()]);
 }
+

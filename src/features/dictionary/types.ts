@@ -41,3 +41,4 @@ export interface DictionaryPackStatus {
   wordCount: number;
   downloadedAt: number | null;
 }
+

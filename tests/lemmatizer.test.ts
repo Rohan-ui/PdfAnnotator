@@ -41,3 +41,21 @@ test('generateLemmaCandidates generates regular English inflection lemmas', () =
   assert.equal(generateLemmaCandidates('faster', {}).includes('fast'), true);
   assert.equal(generateLemmaCandidates('fastest', {}).includes('fast'), true);
 });
+
+test('generateLemmaCandidates prioritizes silent-e base for undoubled CVC/CV stems', () => {
+  assert.equal(generateLemmaCandidates('hoped', {})[1], 'hope');
+  assert.equal(generateLemmaCandidates('hoping', {})[1], 'hope');
+  assert.equal(generateLemmaCandidates('cared', {})[1], 'care');
+  assert.equal(generateLemmaCandidates('lived', {})[1], 'live');
+  assert.equal(generateLemmaCandidates('finest', {})[1], 'fine');
+  assert.equal(generateLemmaCandidates('rued', {})[1], 'rue');
+
+  const hopped = generateLemmaCandidates('hopped', {});
+  assert.equal(hopped.includes('hop'), true);
+  assert.equal(hopped.includes('hope'), false);
+  const walked = generateLemmaCandidates('walked', {});
+  assert.equal(walked.indexOf('walk') < walked.indexOf('walke'), true);
+  const boxed = generateLemmaCandidates('boxed', {});
+  assert.equal(boxed.indexOf('box') < boxed.indexOf('boxe'), true);
+});
+
