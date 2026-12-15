@@ -28,6 +28,7 @@ export function ReadingStatsView({
   onOpenBook,
 }: ReadingStatsViewProps) {
   const [period, setPeriod] = useState<ReadingStatsPeriod>('week');
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
 
   const bookById = useMemo(
     () => new Map(allBooks.map((file) => [file.id, file])),
@@ -88,7 +89,10 @@ export function ReadingStatsView({
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setPeriod(opt.id)}
+                onClick={() => {
+                  setPeriod(opt.id);
+                  setSelectedDate(null);
+                }}
                 className={clsx(
                   'rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors',
                   active
@@ -148,8 +152,7 @@ export function ReadingStatsView({
               </span>
             </div>
 
-            <div
-              role="img"
+            <ul
               aria-label={`Daily reading bar chart for ${period === 'week' ? 'last 7 days' : 'last 30 days'}`}
               className={clsx(
                 'flex h-36 items-end pt-2',
@@ -162,36 +165,51 @@ export function ReadingStatsView({
                     ? Math.max(8, Math.round((bucket.readingMs / maxBucketMs) * 100))
                     : 0;
                 const tooltip = `${bucket.date}: ${formatReadingDuration(bucket.readingMs)}, ${bucket.pagesCount} ${bucket.pagesCount === 1 ? 'page' : 'pages'}`;
+                const isSelected = selectedDate === bucket.date;
 
                 return (
-                  <div
+                  <li
                     key={bucket.date}
-                    title={tooltip}
-                    aria-label={tooltip}
                     className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1.5"
                   >
-                    <div className="flex w-full flex-1 items-end">
-                      <div
+                    <button
+                      type="button"
+                      title={tooltip}
+                      aria-label={tooltip}
+                      aria-pressed={isSelected}
+                      onClick={() =>
+                        setSelectedDate((prev) =>
+                          prev === bucket.date ? null : bucket.date,
+                        )
+                      }
+                      onFocus={() => setSelectedDate(bucket.date)}
+                      className="group flex min-h-0 w-full flex-1 items-end rounded-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-[#B4532A]"
+                    >
+                      <span
                         style={{
                           height: heightPct > 0 ? `${heightPct}%` : '4px',
                         }}
                         className={clsx(
-                          'w-full rounded-t transition-all',
+                          'block w-full rounded-t transition-all',
                           heightPct > 0
-                            ? 'bg-[#B4532A]'
-                            : 'bg-[#E6DEC8] dark:bg-[#362D24]',
+                            ? isSelected
+                              ? 'bg-[#8D3917] dark:bg-[#E07A4F]'
+                              : 'bg-[#B4532A] group-hover:bg-[#994320]'
+                            : isSelected
+                              ? 'bg-[#CBBFA8] dark:bg-[#5A4C3E]'
+                              : 'bg-[#E6DEC8] dark:bg-[#362D24]',
                         )}
                       />
-                    </div>
+                    </button>
                     {period === 'week' && (
                       <span className="truncate text-[10px] font-medium text-[#736355] dark:text-[#B3A496]">
                         {bucket.label}
                       </span>
                     )}
-                  </div>
+                  </li>
                 );
               })}
-            </div>
+            </ul>
 
             {period === 'month' && (
               <div className="mt-2 flex items-center justify-between text-[10px] font-medium text-[#736355] dark:text-[#B3A496]">
@@ -199,6 +217,22 @@ export function ReadingStatsView({
                 <span>Today</span>
               </div>
             )}
+
+            {(() => {
+              const activeBucket = selectedDate
+                ? summary.dailyBuckets.find((b) => b.date === selectedDate)
+                : null;
+              return (
+                <p
+                  aria-live="polite"
+                  className="mt-2.5 text-[11px] text-[#736355] tabular-nums dark:text-[#B3A496]"
+                >
+                  {activeBucket
+                    ? `${activeBucket.date}: ${formatReadingDuration(activeBucket.readingMs)} · ${activeBucket.pagesCount} ${activeBucket.pagesCount === 1 ? 'page' : 'pages'}`
+                    : 'Tap or focus a bar to inspect that day'}
+                </p>
+              );
+            })()}
           </div>
         )}
 

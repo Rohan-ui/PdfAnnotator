@@ -177,9 +177,13 @@ export function computeReadingStats(
         }
       }
 
-      const bookMs = Math.max(state.totalReadingMs || 0, dailyMsSum);
+      const baseMs = Number.isFinite(state.totalReadingMs) ? state.totalReadingMs : 0;
+      const safeFurthest = Number.isFinite(state.furthestPage)
+        ? Math.max(0, state.furthestPage)
+        : 0;
+      const bookMs = Math.max(baseMs, dailyMsSum);
       const legacyPages =
-        bookMs >= 1000 || state.furthestPage > 1 ? Math.max(0, state.furthestPage) : 0;
+        bookMs >= 1000 || safeFurthest > 1 ? safeFurthest : 0;
       const bookPages = Math.max(dailyPagesSum, legacyPages);
 
       if (bookMs === 0 && bookPages === 0) {

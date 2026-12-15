@@ -87,3 +87,21 @@ test('mergeBookStates merges dailyActivity across devices and detects dirty stat
   assert.equal(areDailyActivitiesEqual(local.dailyActivity, remote.dailyActivity), false);
 });
 
+test('sanitizeRemoteBook guards non-finite page counts and array dailyActivity', () => {
+  const clean = sanitizeRemoteBook('file-2', {
+    lastPage: 'bad',
+    furthestPage: Number.NaN,
+    totalPages: 'bad',
+    totalReadingMs: 10_000,
+    lastOpenedAt: 1000,
+    updatedAt: 2000,
+    dailyActivity: [],
+  });
+
+  assert.ok(clean);
+  assert.equal(clean.lastPage, 1);
+  assert.equal(clean.furthestPage, 1);
+  assert.equal(clean.totalPages, 0);
+  assert.equal(clean.dailyActivity, undefined);
+});
+

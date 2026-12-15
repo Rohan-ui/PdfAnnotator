@@ -147,12 +147,18 @@ export function sanitizeRemoteBook(
     return null;
   }
   const rec = raw as Record<string, unknown>;
-  const totalPages = Math.max(0, Math.round(Number(rec.totalPages ?? 0)));
-  const lastPage = Math.max(1, Math.round(Number(rec.lastPage ?? 1)));
-  const furthestPage = Math.max(
-    lastPage,
-    Math.round(Number(rec.furthestPage ?? lastPage)),
-  );
+  const rawTotalPages = Number(rec.totalPages ?? 0);
+  const rawLastPage = Number(rec.lastPage ?? 1);
+  const rawFurthestPage = Number(rec.furthestPage ?? rawLastPage);
+  const totalPages = Number.isFinite(rawTotalPages)
+    ? Math.max(0, Math.round(rawTotalPages))
+    : 0;
+  const lastPage = Number.isFinite(rawLastPage)
+    ? Math.max(1, Math.round(rawLastPage))
+    : 1;
+  const furthestPage = Number.isFinite(rawFurthestPage)
+    ? Math.max(lastPage, Math.round(rawFurthestPage))
+    : lastPage;
   const totalReadingMs = Math.max(0, Number(rec.totalReadingMs ?? 0));
   const lastOpenedAt = Number(rec.lastOpenedAt ?? 0);
   const updatedAt = Number(rec.updatedAt ?? 0);

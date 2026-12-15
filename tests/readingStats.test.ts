@@ -133,3 +133,19 @@ test('computeReadingStats returns zeroed summary for empty readingStates', () =>
   assert.deepEqual(empty.bookBreakdown, []);
 });
 
+test('computeReadingStats guards non-finite furthestPage in all-time aggregation', () => {
+  const states = new Map<string, BookReadingState>([
+    [
+      'b1',
+      makeState('b1', {
+        totalReadingMs: 15_000,
+        furthestPage: Number.NaN,
+      }),
+    ],
+  ]);
+  const allStats = computeReadingStats(states, new Map(), 'all');
+  assert.equal(Number.isFinite(allStats.pagesReadCount), true);
+  assert.equal(allStats.pagesReadCount, 0);
+  assert.equal(allStats.totalReadingMs, 15_000);
+});
+
