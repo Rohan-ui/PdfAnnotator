@@ -10,6 +10,11 @@ import {
   listFiles,
   updateFile,
 } from './driveClient';
+import {
+  areDailyActivitiesEqual,
+  mergeBookStates,
+  sanitizeRemoteBook,
+} from './readingMerge';
 
 export const READING_STATE_FILE_NAME = 'pdf-annotator-reading-state.json';
 
@@ -22,84 +27,6 @@ interface RemoteReadingStatePayload {
 let cachedDriveFileId: string | null = null;
 let hasPulledRemoteThisSession = false;
 let syncChain: Promise<void> = Promise.resolve();
-
-function sanitizeRemoteBook(
-  fileId: string,
-  raw: unknown,
-): Omit<BookReadingState, 'dirty'> | null {
-  if (!raw || typeof raw !== 'object') {
-    return null;
-  }
-  const rec = raw as Record<string, unknown>;
-  const totalPages = Math.max(0, Math.round(Number(rec.totalPages ?? 0)));
-  const lastPage = Math.max(1, Math.round(Number(rec.lastPage ?? 1)));
-  const furthestPage = Math.max(
-    lastPage,
-    Math.round(Number(rec.furthestPage ?? lastPage)),
-  );
-  const totalReadingMs = Math.max(0, Number(rec.totalReadingMs ?? 0));
-  const lastOpenedAt = Number(rec.lastOpenedAt ?? 0);
-  const updatedAt = Number(rec.updatedAt ?? 0);
-  const lastScale =
-    typeof rec.lastScale === 'number' && Number.isFinite(rec.lastScale)
-      ? rec.lastScale
-      : undefined;
-  const lastView =
-    rec.lastView === 'reflow' || rec.lastView === 'page'
-      ? rec.lastView
-      : undefined;
-
-  if (!Number.isFinite(totalReadingMs) || !Number.isFinite(updatedAt)) {
-    return null;
-  }
-
-  return {
-    fileId,
-    lastPage,
-    furthestPage,
-    totalPages,
-    lastScale,
-    lastView,
-    totalReadingMs,
-    lastOpenedAt: Number.isFinite(lastOpenedAt) ? lastOpenedAt : 0,
-    updatedAt,
-  };
-}
-
-function mergeBookStates(
-  local: BookReadingState | undefined,
-  remote: Omit<BookReadingState, 'dirty'> | undefined,
-): BookReadingState | null {
-  if (!local && !remote) {
-    return null;
-  }
-  if (!remote) {
-    return local!;
-  }
-  if (!local) {
-    return { ...remote, dirty: false };
-  }
-
-  const primary = local.updatedAt >= remote.updatedAt ? local : remote;
-  const remoteNeedsPush =
-    Boolean(local.dirty) ||
-    local.updatedAt > remote.updatedAt ||
-    local.totalReadingMs > remote.totalReadingMs ||
-    local.furthestPage > remote.furthestPage;
-
-  return {
-    fileId: local.fileId,
-    lastPage: primary.lastPage,
-    lastScale: primary.lastScale,
-    lastView: primary.lastView,
-    totalPages: Math.max(local.totalPages, remote.totalPages),
-    furthestPage: Math.max(local.furthestPage, remote.furthestPage),
-    totalReadingMs: Math.max(local.totalReadingMs, remote.totalReadingMs),
-    lastOpenedAt: Math.max(local.lastOpenedAt, remote.lastOpenedAt),
-    updatedAt: Math.max(local.updatedAt, remote.updatedAt),
-    dirty: remoteNeedsPush,
-  };
-}
 
 async function fetchRemoteReadingFile(accessToken: string): Promise<{
   fileId: string | null;
@@ -193,7 +120,8 @@ async function clearDirtyFlagsIfUnchanged(
       current &&
       current.dirty &&
       current.updatedAt <= pushed.updatedAt &&
-      current.totalReadingMs <= pushed.totalReadingMs
+      current.totalReadingMs <= pushed.totalReadingMs &&
+      areDailyActivitiesEqual(current.dailyActivity, pushed.dailyActivity)
     ) {
       await putReadingState({ ...current, dirty: false });
     }
@@ -246,6 +174,7 @@ export function pullAndMergeReadingStatesFromDrive(
         merged.updatedAt !== local.updatedAt ||
         merged.totalReadingMs !== local.totalReadingMs ||
         merged.furthestPage !== local.furthestPage ||
+        !areDailyActivitiesEqual(merged.dailyActivity, local.dailyActivity) ||
         Boolean(merged.dirty) !== Boolean(local.dirty)
       ) {
         await putReadingState(merged);
