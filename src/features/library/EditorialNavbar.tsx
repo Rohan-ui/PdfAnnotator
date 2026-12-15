@@ -5,7 +5,7 @@ import type { ResolvedTheme } from '../../lib/theme';
 import type { DriveFile } from '../drive/types';
 import { LoginButton } from '../auth/LoginButton';
 
-export type LibraryTab = 'library' | 'highlights' | 'collections';
+export type LibraryTab = 'library' | 'highlights' | 'collections' | 'stats';
 
 interface EditorialNavbarProps {
   activeSection: LibraryTab | 'settings';
@@ -49,6 +49,7 @@ export function EditorialNavbar({
     { id: 'library', label: 'Library' },
     { id: 'highlights', label: 'Highlights' },
     { id: 'collections', label: 'Collections' },
+    { id: 'stats', label: 'Stats' },
   ];
 
   const handleTabClick = (tab: LibraryTab) => {

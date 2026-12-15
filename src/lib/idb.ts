@@ -44,6 +44,11 @@ export interface CachedCoverRecord {
   cachedAt: number;
 }
 
+export interface DailyBookActivity {
+  readingMs: number;
+  pages: number[];
+}
+
 export interface BookReadingState {
   fileId: string;
   lastPage: number;
@@ -54,6 +59,7 @@ export interface BookReadingState {
   totalReadingMs: number;
   lastOpenedAt: number;
   updatedAt: number;
+  dailyActivity?: Record<string, DailyBookActivity>;
   /** True when local edits have not yet been batch-synced to Drive. */
   dirty?: boolean;
 }
