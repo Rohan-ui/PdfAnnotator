@@ -132,3 +132,4 @@ test('computeReadingStats returns zeroed summary for empty readingStates', () =>
   assert.equal(empty.dailyBuckets.length, 7);
   assert.deepEqual(empty.bookBreakdown, []);
 });
+

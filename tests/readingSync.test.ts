@@ -86,3 +86,4 @@ test('mergeBookStates merges dailyActivity across devices and detects dirty stat
   assert.equal(areDailyActivitiesEqual(merged.dailyActivity, merged.dailyActivity), true);
   assert.equal(areDailyActivitiesEqual(local.dailyActivity, remote.dailyActivity), false);
 });
+
