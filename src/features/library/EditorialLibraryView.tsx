@@ -16,6 +16,7 @@ import { createFile } from '../drive/driveClient';
 import { FOLDER_MIME_TYPE } from '../drive/folders';
 import { isPickerConfigured, pickDrivePdf } from '../drive/picker';
 import type { DriveFile } from '../drive/types';
+import { ReadingStatsView } from '../stats/ReadingStatsView';
 import type { LibraryTab } from './EditorialNavbar';
 import { PdfCoverThumbnail } from './PdfCoverThumbnail';
 import { AddSharedButton } from './sharedLibrary/AddSharedButton';
@@ -383,6 +384,14 @@ export function EditorialLibraryView({
           >
             Uploading PDF to Google Drive…
           </div>
+        )}
+
+        {activeTab === 'stats' && (
+          <ReadingStatsView
+            readingStates={readingStates}
+            allBooks={allBooks}
+            onOpenBook={(file) => onOpenBook(file)}
+          />
         )}
 
         {activeTab === 'highlights' && (
