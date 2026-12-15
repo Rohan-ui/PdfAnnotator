@@ -56,6 +56,11 @@ import {
   type BookReadingState,
 } from './lib/idb';
 import { debounce } from './lib/debounce';
+import {
+  applyPageVisit,
+  applyReadingTick,
+  cloneDailyActivity,
+} from './lib/readingStats';
 import { useAppRouter } from './lib/router';
 import { useTheme } from './lib/theme';
 import type { Annotation } from './types/annotation';
@@ -139,9 +144,13 @@ export function App() {
     }
     const snapshot: BookReadingState = {
       ...current,
+      dailyActivity: cloneDailyActivity(current.dailyActivity),
       updatedAt: Date.now(),
     };
-    activeReadingRef.current = snapshot;
+    activeReadingRef.current = {
+      ...snapshot,
+      dailyActivity: cloneDailyActivity(snapshot.dailyActivity),
+    };
     setReadingStates((prev) => {
       const next = new Map(prev);
       next.set(snapshot.fileId, snapshot);
@@ -346,7 +355,7 @@ export function App() {
         return;
       }
 
-      current.totalReadingMs += delta;
+      applyReadingTick(current, delta, current.lastPage, now);
       current.dirty = true;
       setActiveReadingDisplay({
         page: current.lastPage,
@@ -577,6 +586,7 @@ export function App() {
           lastScale: savedReading?.lastScale,
           lastView: targetView,
           totalReadingMs: savedReading?.totalReadingMs ?? 0,
+          dailyActivity: cloneDailyActivity(savedReading?.dailyActivity),
           lastOpenedAt: Date.now(),
           updatedAt: Date.now(),
           dirty: savedReading ? Boolean(savedReading.dirty) : true,
@@ -717,6 +727,7 @@ export function App() {
       current.furthestPage = Math.max(current.furthestPage, clampedPage);
       current.totalPages = update.totalPages;
       current.lastScale = nextScale;
+      applyPageVisit(current, clampedPage, Date.now());
       current.dirty = true;
       setRestoredBookState({
         fileId: current.fileId,
