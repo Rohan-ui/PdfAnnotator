@@ -10,14 +10,18 @@ import {
   formatReadingDuration,
   formatRelativeTime,
 } from '../../lib/readingStats';
-import type { Annotation } from '../../types/annotation';
-import { ANNOTATIONS_SUBFOLDER } from '../annotations/sidecar';
+import {
+  ANNOTATIONS_SUBFOLDER,
+  syncAllBookSidecarsFromDrive,
+} from '../annotations/sidecar';
+import { useAuthStore } from '../auth/useAuth';
 import { createFile } from '../drive/driveClient';
 import { FOLDER_MIME_TYPE } from '../drive/folders';
 import { isPickerConfigured, pickDrivePdf } from '../drive/picker';
 import type { DriveFile } from '../drive/types';
 import { ReadingStatsView } from '../stats/ReadingStatsView';
 import type { LibraryTab } from './EditorialNavbar';
+import { groupHighlightsByBook } from './highlightsByBook';
 import { PdfCoverThumbnail } from './PdfCoverThumbnail';
 import { AddSharedButton } from './sharedLibrary/AddSharedButton';
 
@@ -44,14 +48,6 @@ interface EditorialLibraryViewProps {
 }
 
 const SHARED_FILTER_KEY = '__shared__';
-
-interface CachedHighlightItem {
-  pdfFileId: string;
-  bookName: string;
-  file?: DriveFile;
-  authorLabel: string;
-  annotation: Annotation;
-}
 
 function cleanBookTitle(name: string): string {
   return name.replace(/\.pdf$/i, '');
@@ -92,7 +88,18 @@ export function EditorialLibraryView({
   const [isPicking, setIsPicking] = useState(false);
   const [isDragActive, setIsDragActive] = useState(false);
   const [cachedSidecars, setCachedSidecars] = useState<CachedSidecarRecord[]>([]);
+  const [selectedHighlightBookId, setSelectedHighlightBookId] = useState<
+    string | null
+  >(null);
+  const [collapsedBookIds, setCollapsedBookIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [isSyncingHighlights, setIsSyncingHighlights] = useState(false);
+  const [highlightSyncMessage, setHighlightSyncMessage] = useState<string | null>(
+    null,
+  );
   const dragDepthRef = useRef(0);
+  const currentUser = useAuthStore((s) => s.user);
 
   useEffect(() => {
     void listAllCachedSidecars()
@@ -217,42 +224,62 @@ export function EditorialLibraryView({
     sharedFiles,
   ]);
 
-  const allHighlights = useMemo<CachedHighlightItem[]>(() => {
-    const items: CachedHighlightItem[] = [];
-    for (const rec of cachedSidecars) {
-      const file = bookById.get(rec.pdfFileId);
-      const bookName = file ? cleanBookTitle(file.name) : rec.pdfFileId;
-      const authorLabel =
-        rec.payload.authorName || rec.payload.authorEmail || 'Reader';
-      for (const ann of rec.payload.annotations) {
-        items.push({
-          pdfFileId: rec.pdfFileId,
-          bookName,
-          file,
-          authorLabel,
-          annotation: ann,
-        });
-      }
-    }
-    items.sort((a, b) =>
-      (b.annotation.updatedAt || b.annotation.createdAt).localeCompare(
-        a.annotation.updatedAt || a.annotation.createdAt,
+  const groupedHighlights = useMemo(
+    () =>
+      groupHighlightsByBook(
+        cachedSidecars,
+        bookById,
+        normalizedQuery,
+        activeTab === 'highlights' ? selectedHighlightBookId : null,
       ),
-    );
-    return items;
-  }, [bookById, cachedSidecars]);
+    [activeTab, bookById, cachedSidecars, normalizedQuery, selectedHighlightBookId],
+  );
 
-  const matchingHighlights = useMemo(() => {
-    if (!normalizedQuery) {
-      return allHighlights;
+  const matchingNotesForLibrarySearch = useMemo(
+    () => groupedHighlights.groups.flatMap((g) => g.items),
+    [groupedHighlights],
+  );
+
+  const handleSyncHighlights = async () => {
+    if (!accessToken || isSyncingHighlights) {
+      return;
     }
-    return allHighlights.filter(
-      (item) =>
-        item.bookName.toLowerCase().includes(normalizedQuery) ||
-        item.annotation.textAnchor.quote.toLowerCase().includes(normalizedQuery) ||
-        (item.annotation.comment ?? '').toLowerCase().includes(normalizedQuery),
-    );
-  }, [allHighlights, normalizedQuery]);
+    setIsSyncingHighlights(true);
+    setHighlightSyncMessage(null);
+    try {
+      const updated = await syncAllBookSidecarsFromDrive({
+        accessToken,
+        allBooks,
+        sharedFiles,
+        currentUser,
+      });
+      const fresh = await listAllCachedSidecars();
+      setCachedSidecars(fresh);
+      setHighlightSyncMessage(
+        updated > 0
+          ? `Synced ${updated} ${updated === 1 ? 'file' : 'files'} from Drive`
+          : 'All notes up to date',
+      );
+    } catch (err) {
+      onError(
+        err instanceof Error ? err.message : 'Failed to sync notes from Drive',
+      );
+    } finally {
+      setIsSyncingHighlights(false);
+    }
+  };
+
+  const toggleBookCollapsed = (pdfFileId: string) => {
+    setCollapsedBookIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(pdfFileId)) {
+        next.delete(pdfFileId);
+      } else {
+        next.add(pdfFileId);
+      }
+      return next;
+    });
+  };
 
   const handleCreateFolder = async () => {
     const clean = newFolderName.trim();
@@ -402,13 +429,80 @@ export function EditorialLibraryView({
                   Highlights & Margin Notes
                 </h2>
                 <p className="mt-1 text-xs text-[#736355] dark:text-[#B3A496]">
-                  {matchingHighlights.length}{' '}
-                  {matchingHighlights.length === 1 ? 'note' : 'notes'} cached locally across your books
+                  {groupedHighlights.totalCount}{' '}
+                  {groupedHighlights.totalCount === 1 ? 'note' : 'notes'} across{' '}
+                  {groupedHighlights.bookFilters.length}{' '}
+                  {groupedHighlights.bookFilters.length === 1 ? 'book' : 'books'}
                 </p>
+              </div>
+
+              <div className="flex items-center gap-2.5">
+                {highlightSyncMessage && (
+                  <span
+                    role="status"
+                    className="text-[11px] text-[#736355] dark:text-[#B3A496]"
+                  >
+                    {highlightSyncMessage}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  disabled={isSyncingHighlights}
+                  onClick={() => void handleSyncHighlights()}
+                  className="rounded-full border border-[#D9CEBC] bg-[#FDFBF7] px-3.5 py-1.5 text-xs font-medium text-[#2B2118] transition-colors hover:bg-[#EAE2D3] disabled:opacity-50 dark:border-[#3A3026] dark:bg-[#241E18] dark:text-[#F3ECE2] dark:hover:bg-[#312920]"
+                >
+                  {isSyncingHighlights ? 'Syncing…' : 'Sync from Drive'}
+                </button>
               </div>
             </div>
 
-            {matchingHighlights.length === 0 ? (
+            {groupedHighlights.bookFilters.length > 0 && (
+              <div
+                role="group"
+                aria-label="Filter notes by book"
+                className="flex flex-wrap items-center gap-2"
+              >
+                <button
+                  type="button"
+                  aria-pressed={groupedHighlights.activeBookId === null}
+                  onClick={() => setSelectedHighlightBookId(null)}
+                  className={clsx(
+                    'rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors',
+                    groupedHighlights.activeBookId === null
+                      ? 'bg-[#2B2118] text-[#F6F1E8] dark:bg-[#F3ECE2] dark:text-[#1A1612]'
+                      : 'border border-[#D9CEBC] bg-[#FDFBF7] text-[#5C4D40] hover:bg-[#EFE8DA] dark:border-[#3A3026] dark:bg-[#241E18] dark:text-[#C9BBAE] dark:hover:bg-[#312920]',
+                  )}
+                >
+                  All books ({groupedHighlights.totalCount})
+                </button>
+                {groupedHighlights.bookFilters.map((filter) => {
+                  const isActive =
+                    groupedHighlights.activeBookId === filter.pdfFileId;
+                  return (
+                    <button
+                      key={filter.pdfFileId}
+                      type="button"
+                      aria-pressed={isActive}
+                      onClick={() =>
+                        setSelectedHighlightBookId(
+                          isActive ? null : filter.pdfFileId,
+                        )
+                      }
+                      className={clsx(
+                        'max-w-full truncate rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors',
+                        isActive
+                          ? 'bg-[#2B2118] text-[#F6F1E8] dark:bg-[#F3ECE2] dark:text-[#1A1612]'
+                          : 'border border-[#D9CEBC] bg-[#FDFBF7] text-[#5C4D40] hover:bg-[#EFE8DA] dark:border-[#3A3026] dark:bg-[#241E18] dark:text-[#C9BBAE] dark:hover:bg-[#312920]',
+                      )}
+                    >
+                      {filter.bookName} ({filter.count})
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {groupedHighlights.groups.length === 0 ? (
               <div className="rounded-[14px] border border-[#E6DEC8] bg-[#FDFBF7] p-8 text-center dark:border-[#362D24] dark:bg-[#241E18]">
                 <p className="font-serif text-base font-medium text-[#2B2118] dark:text-[#F3ECE2]">
                   {normalizedQuery
@@ -416,60 +510,110 @@ export function EditorialLibraryView({
                     : 'No highlights cached yet'}
                 </p>
                 <p className="mt-1 text-xs text-[#736355] dark:text-[#B3A496]">
-                  Open a PDF and select any passage to highlight or add a margin note.
+                  Open a PDF to highlight and add notes, or click Sync from Drive to pull notes from other devices.
                 </p>
               </div>
             ) : (
-              <ul className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                {matchingHighlights.map((item) => (
-                  <li
-                    key={`${item.pdfFileId}-${item.annotation.id}`}
-                    className="rounded-[14px] border border-[#E6DEC8] bg-[#FDFBF7] p-4 transition-colors hover:border-[#CBBFA8] dark:border-[#362D24] dark:bg-[#241E18] dark:hover:border-[#4D4135]"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate font-serif text-sm font-semibold text-[#2B2118] dark:text-[#F3ECE2]">
-                        {item.bookName}
-                      </span>
-                      <span className="shrink-0 rounded-full bg-[#EFE8DA] px-2.5 py-0.5 text-[11px] font-medium text-[#5C4D40] tabular-nums dark:bg-[#312920] dark:text-[#C9BBAE]">
-                        p.{item.annotation.textAnchor.page}
-                      </span>
-                    </div>
-
-                    <div className="mt-2.5 flex items-stretch gap-2.5">
-                      <span
-                        style={{
-                          backgroundColor: item.annotation.color || '#B4532A',
-                        }}
-                        className="w-1 shrink-0 rounded-full"
-                      />
-                      <p className="line-clamp-3 text-xs leading-relaxed text-[#423428] dark:text-[#DDD3C6]">
-                        “{item.annotation.textAnchor.quote}”
-                      </p>
-                    </div>
-
-                    {item.annotation.comment && (
-                      <p className="mt-2.5 rounded-[10px] bg-[#F6F1E8] px-3 py-2 text-xs text-[#2B2118] dark:bg-[#1A1612] dark:text-[#EAE0D3]">
-                        {item.annotation.comment}
-                      </p>
-                    )}
-
-                    <div className="mt-3 flex items-center justify-between text-[11px] text-[#736355] dark:text-[#B3A496]">
-                      <span className="truncate">{item.authorLabel}</span>
-                      {item.file && (
+              <div className="space-y-5">
+                {groupedHighlights.groups.map((group) => {
+                  const isCollapsed = collapsedBookIds.has(group.pdfFileId);
+                  return (
+                    <div
+                      key={group.pdfFileId}
+                      className="rounded-[14px] border border-[#E6DEC8] bg-[#FDFBF7]/75 p-4 sm:p-5 dark:border-[#362D24] dark:bg-[#241E18]/65"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <button
                           type="button"
-                          onClick={() =>
-                            onOpenBook(item.file!, item.annotation.textAnchor.page)
-                          }
-                          className="font-semibold text-[#B4532A] hover:underline"
+                          aria-expanded={!isCollapsed}
+                          onClick={() => toggleBookCollapsed(group.pdfFileId)}
+                          className="flex min-w-0 flex-1 items-center gap-2 text-left focus:outline-none"
                         >
-                          Open in reader →
+                          <span
+                            aria-hidden="true"
+                            className="text-xs text-[#736355] dark:text-[#B3A496]"
+                          >
+                            {isCollapsed ? '▸' : '▾'}
+                          </span>
+                          <h3 className="truncate font-serif text-base font-semibold text-[#2B2118] sm:text-lg dark:text-[#F3ECE2]">
+                            {group.bookName}
+                          </h3>
+                          <span className="shrink-0 rounded-full bg-[#EFE8DA] px-2.5 py-0.5 text-[11px] font-medium text-[#5C4D40] tabular-nums dark:bg-[#312920] dark:text-[#C9BBAE]">
+                            {group.items.length}{' '}
+                            {group.items.length === 1 ? 'note' : 'notes'}
+                          </span>
                         </button>
+
+                        {group.file && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenBook(group.file!)}
+                            className="shrink-0 text-xs font-semibold text-[#B4532A] hover:underline"
+                          >
+                            Open book →
+                          </button>
+                        )}
+                      </div>
+
+                      {!isCollapsed && (
+                        <ul className="mt-4 grid grid-cols-1 gap-3.5 md:grid-cols-2">
+                          {group.items.map((item) => (
+                            <li
+                              key={`${item.pdfFileId}-${item.annotation.id}`}
+                              className="rounded-[12px] border border-[#E6DEC8] bg-[#FDFBF7] p-4 transition-colors hover:border-[#CBBFA8] dark:border-[#362D24] dark:bg-[#1E1914] dark:hover:border-[#4D4135]"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="truncate text-[11px] font-medium text-[#736355] dark:text-[#B3A496]">
+                                  {item.authorLabel}
+                                </span>
+                                <span className="shrink-0 rounded-full bg-[#EFE8DA] px-2.5 py-0.5 text-[11px] font-medium text-[#5C4D40] tabular-nums dark:bg-[#312920] dark:text-[#C9BBAE]">
+                                  p.{item.annotation.textAnchor.page}
+                                </span>
+                              </div>
+
+                              <div className="mt-2.5 flex items-stretch gap-2.5">
+                                <span
+                                  style={{
+                                    backgroundColor:
+                                      item.annotation.color || '#B4532A',
+                                  }}
+                                  className="w-1 shrink-0 rounded-full"
+                                />
+                                <p className="line-clamp-3 text-xs leading-relaxed text-[#423428] dark:text-[#DDD3C6]">
+                                  “{item.annotation.textAnchor.quote}”
+                                </p>
+                              </div>
+
+                              {item.annotation.comment && (
+                                <p className="mt-2.5 rounded-[10px] bg-[#F6F1E8] px-3 py-2 text-xs text-[#2B2118] dark:bg-[#14110E] dark:text-[#EAE0D3]">
+                                  {item.annotation.comment}
+                                </p>
+                              )}
+
+                              {item.file && (
+                                <div className="mt-3 flex justify-end">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onOpenBook(
+                                        item.file!,
+                                        item.annotation.textAnchor.page,
+                                      )
+                                    }
+                                    className="text-[11px] font-semibold text-[#B4532A] hover:underline"
+                                  >
+                                    Open p.{item.annotation.textAnchor.page} →
+                                  </button>
+                                </div>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
                       )}
                     </div>
-                  </li>
-                ))}
-              </ul>
+                  );
+                })}
+              </div>
             )}
           </section>
         )}
@@ -872,13 +1016,13 @@ export function EditorialLibraryView({
             </section>
 
             {/* Matching notes when searching */}
-            {normalizedQuery && matchingHighlights.length > 0 && (
+            {normalizedQuery && matchingNotesForLibrarySearch.length > 0 && (
               <section className="space-y-3 border-t border-[#E6DEC8] pt-6 dark:border-[#362D24]">
                 <h3 className="font-serif text-lg font-semibold text-[#2B2118] dark:text-[#F3ECE2]">
-                  Matching Notes ({matchingHighlights.length})
+                  Matching Notes ({matchingNotesForLibrarySearch.length})
                 </h3>
                 <ul className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                  {matchingHighlights.slice(0, 6).map((item) => (
+                  {matchingNotesForLibrarySearch.slice(0, 6).map((item) => (
                     <li
                       key={`${item.pdfFileId}-${item.annotation.id}`}
                       className="rounded-[14px] border border-[#E6DEC8] bg-[#FDFBF7] p-3.5 dark:border-[#362D24] dark:bg-[#241E18]"
