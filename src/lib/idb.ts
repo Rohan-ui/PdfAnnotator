@@ -20,6 +20,7 @@ export interface CachedSidecarRecord {
   pdfFileId: string;
   authorId: string;
   sidecarFileId?: string;
+  syncedDriveFileId?: string;
   modifiedTime?: string;
   payload: SidecarAnnotationFile;
   cachedAt: number;
