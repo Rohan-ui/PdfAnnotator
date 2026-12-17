@@ -3,6 +3,7 @@ import {
   getCachedSidecarsForPdf,
   getLayerVisibility,
   getLegacyCachedAnnotations,
+  listAllCachedSidecars,
   putCachedSidecar,
 } from '../../lib/idb';
 import type { CollaboratorLayer, UserProfile } from '../../types/collaborator';
@@ -22,6 +23,7 @@ import {
 import type { DriveFile } from '../drive/types';
 import { mergeSidecarsIntoLayers, type LoadedSidecarEntry } from './merge';
 import { migrateSidecarFile, serializeSidecarFile } from './migrations';
+import { selectSidecarsToDownload } from './sidecarSyncFilter';
 
 export const ANNOTATIONS_SUBFOLDER = 'annotations';
 
@@ -477,4 +479,105 @@ export function createDebouncedSidecarSaver(
         onResult(err instanceof Error ? err : new Error('Failed to sync annotations')),
       );
   }, delayMs);
+}
+
+/**
+ * Pull missing or updated annotation sidecar JSONs from Google Drive into IndexedDB
+ * so the Library Highlights tab shows notes across all books, even before opening them.
+ */
+export async function syncAllBookSidecarsFromDrive(params: {
+  accessToken: string;
+  allBooks: DriveFile[];
+  sharedFiles: DriveFile[];
+  currentUser: UserProfile | null;
+}): Promise<number> {
+  const { accessToken, allBooks, sharedFiles, currentUser } = params;
+  const cached = await listAllCachedSidecars();
+
+  const jsonFiles: DriveFile[] = [];
+  let pageToken: string | undefined;
+  for (let page = 0; page < 3; page++) {
+    const res = await listFiles(accessToken, {
+      q: "mimeType = 'application/json' and trashed = false",
+      pageSize: 100,
+      pageToken,
+    });
+    jsonFiles.push(...res.files);
+    if (!res.nextPageToken) {
+      break;
+    }
+    pageToken = res.nextPageToken;
+  }
+
+  const toDownload = selectSidecarsToDownload(
+    jsonFiles,
+    cached,
+    READING_STATE_FILE_NAME,
+  );
+  const legacyBookBySidecarName = new Map<string, DriveFile>();
+  for (const book of allBooks) {
+    legacyBookBySidecarName.set(getLegacySidecarFileName(book.name), book);
+  }
+
+  let updatedCount = 0;
+  await Promise.all(
+    toDownload.map(async (sidecarFile) => {
+      try {
+        const bytes = await downloadFile(accessToken, sidecarFile.id);
+        const raw = JSON.parse(new TextDecoder().decode(bytes)) as Record<
+          string,
+          unknown
+        >;
+        const looksLikeUserIdFile = !sidecarFile.name.endsWith('.annotations.json');
+        const fallbackAuthor: Partial<UserProfile> | undefined = looksLikeUserIdFile
+          ? { sub: sidecarFile.name.replace(/\.json$/i, '') }
+          : currentUser ?? undefined;
+        const migrated = migrateSidecarFile(raw, fallbackAuthor);
+
+        const pdfFileId =
+          migrated.payload.pdfFileId ||
+          legacyBookBySidecarName.get(sidecarFile.name)?.id ||
+          (typeof raw.pdfFileName === 'string'
+            ? allBooks.find((b) => b.name === raw.pdfFileName)?.id
+            : undefined);
+
+        if (!pdfFileId) {
+          return;
+        }
+
+        await putCachedSidecar({
+          pdfFileId,
+          authorId: migrated.payload.authorId,
+          sidecarFileId: looksLikeUserIdFile ? sidecarFile.id : undefined,
+          modifiedTime: sidecarFile.modifiedTime,
+          payload: { ...migrated.payload, pdfFileId },
+          cachedAt: Date.now(),
+        });
+        updatedCount += 1;
+      } catch {
+        // Ignore malformed or inaccessible JSON files.
+      }
+    }),
+  );
+
+  // Also check shared PDFs that still have no cached sidecars locally.
+  const afterCached = await listAllCachedSidecars();
+  const cachedPdfIds = new Set(afterCached.map((rec) => rec.pdfFileId));
+  const uncachedShared = sharedFiles.filter((f) => !cachedPdfIds.has(f.id));
+  for (const pdfFile of uncachedShared) {
+    try {
+      const layers = await loadAllSidecarsForPdf({
+        accessToken,
+        pdfFile,
+        currentUser,
+      });
+      if (layers.some((l) => l.annotations.length > 0)) {
+        updatedCount += 1;
+      }
+    } catch {
+      // Ignore individual shared PDF sync failures.
+    }
+  }
+
+  return updatedCount;
 }
