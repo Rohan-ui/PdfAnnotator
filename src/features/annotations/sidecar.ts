@@ -23,7 +23,12 @@ import {
 import type { DriveFile } from '../drive/types';
 import { mergeSidecarsIntoLayers, type LoadedSidecarEntry } from './merge';
 import { migrateSidecarFile, serializeSidecarFile } from './migrations';
-import { selectSidecarsToDownload } from './sidecarSyncFilter';
+import {
+  isIgnorableJsonError,
+  reconcileDownloadedSidecars,
+  selectSidecarsToDownload,
+  type DownloadedSidecarCandidate,
+} from './sidecarSyncFilter';
 
 export const ANNOTATIONS_SUBFOLDER = 'annotations';
 
@@ -106,6 +111,7 @@ async function downloadJsonEntries(
           pdfFileId: pdfFile.id,
           authorId: migrated.payload.authorId,
           sidecarFileId: looksLikeUserIdFile ? sidecarFile.id : undefined,
+          syncedDriveFileId: sidecarFile.id,
           modifiedTime: sidecarFile.modifiedTime,
           payload: migrated.payload,
           cachedAt: Date.now(),
@@ -345,6 +351,7 @@ async function saveUserSidecarSerialized(
   });
 
   let savedId = layer.sidecarFileId ?? resolvedSidecarIds.get(cacheKey);
+  let savedModifiedTime: string | undefined;
 
   await putCachedSidecar({
     pdfFileId: pdfFile.id,
@@ -363,6 +370,7 @@ async function saveUserSidecarSerialized(
       content: body,
     });
     savedId = updated.id;
+    savedModifiedTime = updated.modifiedTime;
   } else {
     const annotationsFolder = await ensureFolderPath(
       accessToken,
@@ -391,6 +399,7 @@ async function saveUserSidecarSerialized(
             content: body,
           });
           savedId = updated.id;
+          savedModifiedTime = updated.modifiedTime;
         }
       } catch {
         usePerPdfSubfolder = true;
@@ -435,6 +444,7 @@ async function saveUserSidecarSerialized(
           content: body,
         });
         savedId = updated.id;
+        savedModifiedTime = updated.modifiedTime;
       } else {
         const created = await createFile(accessToken, {
           name: fileName,
@@ -443,6 +453,7 @@ async function saveUserSidecarSerialized(
           content: body,
         });
         savedId = created.id;
+        savedModifiedTime = created.modifiedTime;
       }
     }
   }
@@ -453,6 +464,8 @@ async function saveUserSidecarSerialized(
     pdfFileId: pdfFile.id,
     authorId: layer.authorId,
     sidecarFileId: savedId,
+    syncedDriveFileId: savedId,
+    modifiedTime: savedModifiedTime,
     payload,
     cachedAt: Date.now(),
   });
@@ -519,46 +532,59 @@ export async function syncAllBookSidecarsFromDrive(params: {
     legacyBookBySidecarName.set(getLegacySidecarFileName(book.name), book);
   }
 
-  let updatedCount = 0;
+  const candidates: DownloadedSidecarCandidate[] = [];
   await Promise.all(
     toDownload.map(async (sidecarFile) => {
+      const bytes = await downloadFile(accessToken, sidecarFile.id);
+      let raw: Record<string, unknown>;
       try {
-        const bytes = await downloadFile(accessToken, sidecarFile.id);
-        const raw = JSON.parse(new TextDecoder().decode(bytes)) as Record<
-          string,
-          unknown
-        >;
-        const looksLikeUserIdFile = !sidecarFile.name.endsWith('.annotations.json');
-        const fallbackAuthor: Partial<UserProfile> | undefined = looksLikeUserIdFile
-          ? { sub: sidecarFile.name.replace(/\.json$/i, '') }
-          : currentUser ?? undefined;
-        const migrated = migrateSidecarFile(raw, fallbackAuthor);
-
-        const pdfFileId =
-          migrated.payload.pdfFileId ||
-          legacyBookBySidecarName.get(sidecarFile.name)?.id ||
-          (typeof raw.pdfFileName === 'string'
-            ? allBooks.find((b) => b.name === raw.pdfFileName)?.id
-            : undefined);
-
-        if (!pdfFileId) {
+        const parsed = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
           return;
         }
-
-        await putCachedSidecar({
-          pdfFileId,
-          authorId: migrated.payload.authorId,
-          sidecarFileId: looksLikeUserIdFile ? sidecarFile.id : undefined,
-          modifiedTime: sidecarFile.modifiedTime,
-          payload: { ...migrated.payload, pdfFileId },
-          cachedAt: Date.now(),
-        });
-        updatedCount += 1;
-      } catch {
-        // Ignore malformed or inaccessible JSON files.
+        raw = parsed as Record<string, unknown>;
+      } catch (err) {
+        if (isIgnorableJsonError(err)) {
+          return;
+        }
+        throw err;
       }
+
+      const looksLikeUserIdFile = !sidecarFile.name.endsWith('.annotations.json');
+      const fallbackAuthor: Partial<UserProfile> | undefined = looksLikeUserIdFile
+        ? { sub: sidecarFile.name.replace(/\.json$/i, '') }
+        : currentUser ?? undefined;
+      const migrated = migrateSidecarFile(raw, fallbackAuthor);
+
+      const pdfFileId =
+        migrated.payload.pdfFileId ||
+        legacyBookBySidecarName.get(sidecarFile.name)?.id ||
+        (typeof raw.pdfFileName === 'string'
+          ? allBooks.find((b) => b.name === raw.pdfFileName)?.id
+          : undefined);
+
+      if (!pdfFileId) {
+        return;
+      }
+
+      candidates.push({
+        pdfFileId,
+        authorId: migrated.payload.authorId,
+        sidecarFileId: looksLikeUserIdFile ? sidecarFile.id : undefined,
+        syncedDriveFileId: sidecarFile.id,
+        modifiedTime: sidecarFile.modifiedTime,
+        isLegacy: !looksLikeUserIdFile,
+        payload: { ...migrated.payload, pdfFileId },
+      });
     }),
   );
+
+  const winners = reconcileDownloadedSidecars(candidates, cached);
+  let updatedCount = 0;
+  for (const record of winners) {
+    await putCachedSidecar(record);
+    updatedCount += 1;
+  }
 
   // Also check shared PDFs that still have no cached sidecars locally.
   const afterCached = await listAllCachedSidecars();

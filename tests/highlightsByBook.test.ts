@@ -145,3 +145,4 @@ test('groupHighlightsByBook handles search query, book chip filter, and stale se
     activeBookId: null,
   });
 });
+

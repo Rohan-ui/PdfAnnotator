@@ -145,3 +145,4 @@ export function groupHighlightsByBook(
     activeBookId,
   };
 }
+
